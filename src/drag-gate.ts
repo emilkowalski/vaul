@@ -1,4 +1,4 @@
-import { originalTarget } from './events';
+import { closestInPath } from './events';
 
 /**
  * UI SDK decides whether a press can drag the drawer from `closest('[data-drawer-no-drag]')`
@@ -47,22 +47,19 @@ function scheduleRestore() {
 }
 
 function onStart(event: Event) {
-  const target = originalTarget(event);
-  if (!(target instanceof Element)) return;
-
-  const content = target.closest('[data-vaul-drawer]');
+  const content = closestInPath(event, '[data-vaul-drawer]');
   if (!content) return;
 
   // `pointerdown` and `touchstart` both start a touch press; the second one finds it prepared.
   if (undo.length > 0) return;
 
-  const optedOut = target.closest('[data-vaul-no-drag]');
+  const optedOut = closestInPath(event, '[data-vaul-no-drag]');
   if (optedOut && content.contains(optedOut) && !optedOut.hasAttribute(NO_DRAG)) {
     optedOut.setAttribute(NO_DRAG, '');
     undo.push(() => optedOut.removeAttribute(NO_DRAG));
   }
 
-  const handle = target.closest('[data-vaul-handle]');
+  const handle = closestInPath(event, '[data-vaul-handle]');
   if (handle && content.hasAttribute('data-vaul-handle-only') && content.hasAttribute(NO_DRAG)) {
     content.removeAttribute(NO_DRAG);
     // Only put it back while handle-only is still on.

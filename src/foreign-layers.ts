@@ -1,5 +1,5 @@
 import { bindPersistentLayer } from '@ui-sdk/core';
-import { originalTarget } from './events';
+import { closestInPath } from './events';
 
 /**
  * Drawers live in the browser's top layer, above everything with a z-index. Popups from other
@@ -36,8 +36,7 @@ let lastInteractionInside = -Infinity;
 const releases = new Map<HTMLElement, () => void>();
 
 function onInteraction(event: Event) {
-  const target = originalTarget(event);
-  if (target instanceof Element && target.closest(`[data-vaul-drawer], [${ELEVATED}]`)) {
+  if (closestInPath(event, `[data-vaul-drawer], [${ELEVATED}]`)) {
     lastInteractionInside = performance.now();
   }
 }

@@ -75,24 +75,35 @@ const CROSS: Record<Side, [Side, Side]> = {
  * `fixed bottom-8 right-8 w-[400px]` sat 32px off the bottom and right edges. Vaul's stylesheet
  * resets those insets so UI SDK's viewport can place the drawer; this carries them over as
  * margins instead: the gap from the edge the drawer comes from, and its offsets along that edge.
- * Returns a function that puts the element's own margins back.
+ * Returns a function that puts the element's own margins back, or `null` when the drawer isn't
+ * placed by insets at all.
  */
-export function keepInsets(el: HTMLElement, side: Side) {
-  // Without a layout box, computed insets keep `auto` instead of resolving to pixels.
-  el.setAttribute('data-vaul-measuring', 'insets');
-  const style = getComputedStyle(el);
+export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
+  // Without a layout box, computed insets keep `auto` instead of resolving to pixels. A hidden
+  // shallow copy is measured, with the same classes and inline style in the same place, because
+  // hiding the drawer itself would restart every CSS animation inside it.
+  const copy = el.cloneNode(false) as HTMLElement;
+  copy.removeAttribute('id');
+  copy.setAttribute('data-vaul-measuring', 'insets');
+  copy.setAttribute('aria-hidden', 'true');
+  el.after(copy);
+  const style = getComputedStyle(copy);
   const placed = style.position === 'fixed' || style.position === 'absolute';
   const insets = { top: style.top, right: style.right, bottom: style.bottom, left: style.left };
-  el.removeAttribute('data-vaul-measuring');
-  if (!placed) return () => {};
+  // Vertical percentages resolve against the height, but vertical margins against the width, so
+  // those become pixels: of the screen for `fixed`, of the container's box for `absolute`.
+  const height =
+    style.position === 'fixed'
+      ? (el.ownerDocument.defaultView ?? window).innerHeight
+      : el.parentElement?.clientHeight ?? 0;
+  for (const key of ['top', 'bottom'] as const) {
+    if (insets[key].endsWith('%')) insets[key] = `${(parseFloat(insets[key]) / 100) * height}px`;
+  }
+  copy.remove();
+  if (!placed) return null;
 
-  // An offset worth carrying over: not `auto` or zero, and a percentage only across the width,
-  // which is what percentage margins resolve against.
-  const offset = (key: Side) => {
-    const value = insets[key];
-    if (value === 'auto' || value === '0px') return false;
-    return !value.endsWith('%') || key === 'left' || key === 'right';
-  };
+  // An offset worth carrying over: not `auto` or zero.
+  const offset = (key: Side) => insets[key] !== 'auto' && insets[key] !== '0px';
   const margins: Partial<Record<Side, string>> = {};
   if (offset(side)) margins[side] = insets[side];
   const [start, end] = CROSS[side];

@@ -30,7 +30,7 @@ import { ScaledBackground } from './background';
 import { adoptDrawerStyles, frameToContainer, keepInsets, wantsContainerBox } from './container-frame';
 import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
-import { originalTarget } from './events';
+import { closestInPath, originalTarget } from './events';
 import { retainForeignLayers } from './foreign-layers';
 import type { DrawerDirection, SnapPoint } from './types';
 import {
@@ -350,7 +350,9 @@ export function Root(props: DialogProps) {
     }
   };
 
-  const handleSnapPointChange = (snapPoint: SnapPoint, details: SnapPointChangeDetails) => {
+  const handleSnapPointChange = (primitivePoint: SnapPoint, details: SnapPointChangeDetails) => {
+    // Back to the value the app passed, like `'200'` for UI SDK's `'200px'`.
+    const snapPoint = fromPrimitive(snapPoints, primitivePoint);
     onSnapPointChange?.(snapPoint, details);
     if (!details.canceled) {
       reportedSnapPoint.current = snapPoint;
@@ -395,10 +397,19 @@ export function Root(props: DialogProps) {
       side={direction}
       dismissible={dismissible}
       modal={modal}
-      snapPoints={snapPoints as PrimitiveSnapPoint[] | undefined}
-      snapPoint={activeSnapPoint as PrimitiveSnapPoint | null | undefined}
+      snapPoints={snapPoints?.map(toPrimitive) as PrimitiveSnapPoint[] | undefined}
+      snapPoint={
+        (activeSnapPoint == null ? activeSnapPoint : toPrimitive(activeSnapPoint)) as
+          | PrimitiveSnapPoint
+          | null
+          | undefined
+      }
       onSnapPointChange={handleSnapPointChange}
-      modalAbove={resolvedModalAbove as PrimitiveSnapPoint | undefined}
+      modalAbove={
+        (resolvedModalAbove === undefined ? undefined : toPrimitive(resolvedModalAbove)) as
+          | PrimitiveSnapPoint
+          | undefined
+      }
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
       driver={handleOnly ? 'pointer' : driver}
       physics={resolvedPhysics}
@@ -425,6 +436,15 @@ export function Root(props: DialogProps) {
  * The snap point at or below which the page stays undimmed, from `fadeFromIndex`. v1 left the
  * overlay transparent below that index but still blocked the page; now the page stays usable.
  */
+/** v1 read a unitless string like `'200'` as pixels; UI SDK needs the unit. */
+function toPrimitive(point: SnapPoint): SnapPoint {
+  return typeof point === 'string' && /^\d+(\.\d+)?$/.test(point.trim()) ? `${point.trim()}px` : point;
+}
+
+function fromPrimitive(snapPoints: SnapPoint[] | undefined, point: SnapPoint): SnapPoint {
+  return snapPoints?.find((candidate) => toPrimitive(candidate) === point) ?? point;
+}
+
 function undimmedSnapPoint(snapPoints: SnapPoint[] | undefined, fadeFromIndex: number | undefined) {
   if (!snapPoints || snapPoints.length < 2) return undefined;
   const index = fadeFromIndex ?? snapPoints.length - 1;
@@ -507,11 +527,12 @@ function runFocusOutside(handlers: DismissHandlers, event: FocusEvent) {
 const openContents: HTMLElement[] = [];
 
 /** Whether an event's target is outside a drawer, counting popups lifted above it as inside. */
-function isOutside(content: HTMLElement, target: EventTarget | null) {
-  if (!(target instanceof Node)) return false;
-  if (content.contains(target)) return false;
-  if (target instanceof Element && target.closest('[data-vaul-elevated]')) return false;
-  return true;
+function isOutside(content: HTMLElement, event: Event) {
+  const path = event.composedPath?.() ?? [event.target];
+  if (!(path[0] instanceof Node)) return false;
+  // The whole path, so presses inside a web component in the drawer count as inside.
+  if (path.includes(content)) return false;
+  return !closestInPath(event, '[data-vaul-elevated]');
 }
 
 /**
@@ -527,18 +548,17 @@ function useDismissCallbacks(content: HTMLElement | null, open: boolean, handler
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !topmost() || handlers.current.prevented.has(event)) return;
-      const target = originalTarget(event);
-      if (target instanceof Element && target.closest('[data-vaul-elevated]')) return;
+      if (closestInPath(event, '[data-vaul-elevated]')) return;
       runEscape(handlers.current, event);
     };
     const onPointerDown = (event: PointerEvent) => {
       if (!topmost()) return;
       handlers.current.lastPress = undefined;
-      if (handlers.current.prevented.has(event) || !isOutside(content, originalTarget(event))) return;
+      if (handlers.current.prevented.has(event) || !isOutside(content, event)) return;
       runPointerDownOutside(handlers.current, event);
     };
     const onFocusIn = (event: FocusEvent) => {
-      if (!topmost() || !isOutside(content, originalTarget(event))) return;
+      if (!topmost() || !isOutside(content, event)) return;
       runFocusOutside(handlers.current, event);
     };
 
@@ -715,12 +735,13 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
     let restore = keepInsets(contentElement, direction);
+    if (!restore) return;
     // Measured again on resize, for responsive offsets like `md:right-8`.
     let frame = 0;
     const onResize = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        restore();
+        restore?.();
         restore = keepInsets(contentElement, direction);
       });
     };
@@ -728,9 +749,10 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     return () => {
       window.removeEventListener('resize', onResize);
       cancelAnimationFrame(frame);
-      restore();
+      restore?.();
     };
-  }, [contentElement, direction]);
+    // Measured again on each open, for offsets that changed while it was closed.
+  }, [contentElement, direction, open]);
 
   useIsomorphicLayoutEffect(() => {
     // A shadow root's box is its host's.
@@ -752,8 +774,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     initialFocus ??
     (onOpenAutoFocus
       ? () => {
-          const event = new Event('vaul.openAutoFocus', { cancelable: true });
-          onOpenAutoFocus(event);
+          const event = dispatchOn(contentRef.current, 'vaul.openAutoFocus', onOpenAutoFocus);
           // Passing any function makes UI SDK treat focus as chosen, so the default is spelled out:
           // the drawer itself, unless `autoFocus` asks for its first field. That keeps a touch open
           // from popping up the keyboard, as v1 did.
@@ -778,7 +799,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   // SDK's own focus return is turned off for it, and Vaul returns focus to the trigger itself.
   const closeAutoFocus = React.useRef(onCloseAutoFocus);
   closeAutoFocus.current = onCloseAutoFocus;
-  const wasOpen = React.useRef(open);
+  // Starts closed, so a drawer that mounts open records what had focus too.
+  const wasOpen = React.useRef(false);
   // What had focus before opening, for drawers opened without a `Drawer.Trigger`.
   const focusedBefore = React.useRef<HTMLElement | null>(null);
   useIsomorphicLayoutEffect(() => {
@@ -799,8 +821,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     };
     const hadFocus = focusWasInside();
     const timer = setTimeout(() => {
-      const event = new Event('vaul.closeAutoFocus', { cancelable: true });
-      closeAutoFocus.current?.(event);
+      const event = dispatchOn(content, 'vaul.closeAutoFocus', closeAutoFocus.current);
       if (event.defaultPrevented || !hadFocus || !focusWasInside()) return;
       // The trigger, as UI SDK would, or else what had focus before the drawer opened.
       const trigger = content.id ? document.querySelector<HTMLElement>(`[aria-controls="${content.id}"]`) : null;
@@ -812,14 +833,19 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   // Unmounted while open, like a drawer removed by a route change: Radix still ran the handler.
   const finalFocusRef = React.useRef(finalFocus);
   finalFocusRef.current = finalFocus;
-  React.useEffect(
-    () => () => {
-      if (!wasOpen.current || !closeAutoFocus.current || finalFocusRef.current !== undefined) return;
-      const event = new Event('vaul.closeAutoFocus', { cancelable: true });
-      closeAutoFocus.current(event);
-    },
-    [],
-  );
+  const mounted = React.useRef(false);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // Strict Mode replays effects right away; only a real unmount leaves it unmounted.
+      queueMicrotask(() => {
+        if (mounted.current || !wasOpen.current) return;
+        if (!closeAutoFocus.current || finalFocusRef.current !== undefined) return;
+        dispatchOn(contentRef.current, 'vaul.closeAutoFocus', closeAutoFocus.current);
+      });
+    };
+  }, []);
   const resolvedFinalFocus = finalFocus ?? (onCloseAutoFocus ? 'none' : undefined);
 
   return (
@@ -854,12 +880,27 @@ const slotOf = (props: object) => (props as { 'data-slot'?: string })['data-slot
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"])';
 
+/** Like Radix, a focus event is dispatched on the content, so handlers see it as `event.target`. */
+function dispatchOn(target: HTMLElement | null, type: string, handler: ((event: Event) => void) | undefined) {
+  const event = new Event(type, { cancelable: true });
+  if (!handler) return event;
+  if (!target) {
+    handler(event);
+    return event;
+  }
+  target.addEventListener(type, handler, { once: true });
+  target.dispatchEvent(event);
+  target.removeEventListener(type, handler);
+  return event;
+}
+
 /** The first element in the drawer that can take focus, skipping hidden ones. */
 function firstFocusable(container: HTMLElement | null) {
   const candidates = Array.from(container?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
   const visible = (el: HTMLElement) =>
     el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length > 0;
-  return candidates.find(visible) ?? container;
+  // `:disabled` also covers fields inside a disabled `<fieldset>`.
+  return candidates.find((el) => visible(el) && !el.matches(':disabled')) ?? container;
 }
 
 /** With `handleOnly`, only presses that start on the handle can drag. See `drag-gate.ts`. */

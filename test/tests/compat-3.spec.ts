@@ -33,6 +33,20 @@ test('an inline bottom inset becomes one gap, not two', async ({ page }) => {
   expect(Math.round(page.viewportSize()!.height - (box.y + box.height))).toBe(32);
 });
 
+test('resizing while open keeps animations inside the drawer running', async ({ page }) => {
+  await openDrawer(page, 'animated-trigger', 'animated-content');
+  await page.waitForTimeout(1000);
+  const time = () => page.getByTestId('animated').evaluate((el) => Number(el.getAnimations()[0]?.currentTime ?? 0));
+  const before = await time();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: viewport.width - 40, height: viewport.height - 40 });
+  await page.waitForTimeout(300);
+  expect(await time()).toBeGreaterThan(before);
+  // The offsets still apply at the new size.
+  const box = (await page.getByTestId('animated-content').boundingBox())!;
+  expect(Math.round(viewport.height - 40 - (box.y + box.height))).toBe(16);
+});
+
 test('autoFocus skips hidden fields', async ({ page }) => {
   await openDrawer(page, 'autofocus-trigger', 'autofocus-content');
   await expect(page.getByTestId('autofocus-visible')).toBeFocused();
@@ -81,4 +95,65 @@ test.describe('In a shadow root', () => {
     await swipe(page, page.getByTestId('shadow-handle'), { dy: height * 0.8, pointer: pointerFor(testInfo) });
     await expect(content).toBeHidden();
   });
+});
+
+test.describe('A web component inside the drawer', () => {
+  test('a drag on its no-drag area keeps the drawer open', async ({ page }, testInfo) => {
+    test.skip(
+      pointerFor(testInfo) === 'touch',
+      'UI SDK reads touch targets at the document, see the shadow-root fixme',
+    );
+    await openDrawer(page, 'component-trigger', 'component-content');
+    const content = page.getByTestId('component-content');
+    await waitForRest(content);
+    const pad = (await page.getByTestId('pad').boundingBox())!;
+    await page.mouse.move(pad.x + pad.width / 2, pad.y + 10);
+    await page.mouse.down();
+    for (let step = 1; step <= 10; step++) await page.mouse.move(pad.x + pad.width / 2, pad.y + 10 + step * 40);
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    await expect(content).toBeVisible();
+  });
+
+  test('pressing and focusing inside it are not outside', async ({ page }) => {
+    await openDrawer(page, 'component-trigger', 'component-content');
+    await page.getByTestId('pad-button').click();
+    await page.waitForTimeout(200);
+    expect(await log(page)).toEqual([]);
+  });
+});
+
+test('a drawer mounted open calls onCloseAutoFocus once, on close', async ({ page }) => {
+  await page.getByTestId('mount-open').click();
+  const content = page.getByTestId('mounted-open-content');
+  await waitForRest(content);
+  await page.waitForTimeout(200);
+  expect(await log(page)).toEqual([]);
+  await page.getByTestId('mounted-open-close').click();
+  await expect(content).toBeHidden();
+  await expect.poll(() => log(page)).toEqual(['mountedOpen:closeAutoFocus']);
+});
+
+test("v1's unitless snap points are pixels", async ({ page }) => {
+  await openDrawer(page, 'unitless-trigger', 'unitless-content');
+  const content = page.getByTestId('unitless-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  expect(Math.round(page.viewportSize()!.height - box.y)).toBe(200);
+  await expect(page.getByTestId('unitless-snap')).toHaveText('200');
+});
+
+test('a percentage bottom inset is a share of the screen height', async ({ page }) => {
+  await openDrawer(page, 'percent-trigger', 'percent-content');
+  const content = page.getByTestId('percent-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const height = page.viewportSize()!.height;
+  expect(Math.abs(height - (box.y + box.height) - height * 0.1)).toBeLessThan(1.5);
+});
+
+test('autoFocus skips fields in a disabled fieldset, and onOpenAutoFocus targets the content', async ({ page }) => {
+  await openDrawer(page, 'fieldset-trigger', 'fieldset-content');
+  await expect(page.getByTestId('fieldset-enabled')).toBeFocused();
+  await expect.poll(() => log(page)).toEqual(['openAutoFocus:fieldset-content']);
 });

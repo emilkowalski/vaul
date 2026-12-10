@@ -15,9 +15,26 @@ export default function Page() {
   const [shadow, setShadow] = useState<ShadowRoot | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
 
+  const [snap, setSnap] = useState<string | number | null>('200');
+  const [mountOpen, setMountOpen] = useState(false);
+
   useEffect(() => {
     const host = document.getElementById('shadow-host')!;
     setShadow(host.shadowRoot ?? host.attachShadow({ mode: 'open' }));
+    // A web component inside a drawer: a no-drag pad and a button in its own shadow root.
+    if (!customElements.get('vaul-test-pad')) {
+      customElements.define(
+        'vaul-test-pad',
+        class extends HTMLElement {
+          connectedCallback() {
+            if (this.shadowRoot) return;
+            const root = this.attachShadow({ mode: 'open' });
+            root.innerHTML =
+              '<div data-testid="pad" style="height:120px;background:#eee">Pad</div><button data-testid="pad-button">Pad button</button>';
+          }
+        },
+      );
+    }
   }, []);
 
   return (
@@ -66,6 +83,99 @@ export default function Page() {
             style={{ position: 'fixed', bottom: 32, left: 0, right: 0, height: 160, background: 'white' }}
           >
             <Drawer.Title>Inline</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* A floating drawer with an animation inside, for resizes while open. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="animated-trigger">Animated</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="animated-content" className="fixed bottom-4 left-4 right-4 h-40 bg-white">
+            <Drawer.Title>Animated</Drawer.Title>
+            <p data-testid="animated" style={{ animation: 'vaul-test-grow 10s linear forwards' }}>
+              Growing
+            </p>
+            <style>{'@keyframes vaul-test-grow { from { opacity: 0.2 } to { opacity: 1 } }'}</style>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* A web component inside the drawer. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="component-trigger">Web component</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Overlay className="fixed inset-0 bg-black/40" />
+          <Drawer.Content
+            data-testid="component-content"
+            className="bg-white h-[60vh] p-4"
+            onPointerDownOutside={() => push('component:outside')}
+            onFocusOutside={() => push('component:focusOutside')}
+          >
+            <Drawer.Title>Web component</Drawer.Title>
+            {/* @ts-expect-error A custom element. */}
+            <vaul-test-pad data-vaul-no-drag="" />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Mounted open, with an onCloseAutoFocus that only observes (Strict Mode replays effects). */}
+      <button data-testid="mount-open" onClick={() => setMountOpen(true)}>
+        Mount open
+      </button>
+      {mountOpen ? (
+        <Drawer.Root defaultOpen>
+          <Drawer.Portal>
+            <Drawer.Content
+              data-testid="mounted-open-content"
+              className="bg-white h-[30vh] p-4"
+              onCloseAutoFocus={() => push('mountedOpen:closeAutoFocus')}
+            >
+              <Drawer.Title>Mounted open</Drawer.Title>
+              <Drawer.Close data-testid="mounted-open-close">Close</Drawer.Close>
+            </Drawer.Content>
+          </Drawer.Portal>
+        </Drawer.Root>
+      ) : null}
+
+      {/* v1's unitless snap points. */}
+      <Drawer.Root snapPoints={['200', '400']} activeSnapPoint={snap} setActiveSnapPoint={setSnap}>
+        <Drawer.Trigger data-testid="unitless-trigger">Unitless snap points</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="unitless-content" className="fixed inset-x-0 bottom-0 h-full bg-white">
+            <Drawer.Title>Unitless</Drawer.Title>
+            <output data-testid="unitless-snap">{String(snap)}</output>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* A percentage inset. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="percent-trigger">Percent inset</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="percent-content"
+            style={{ position: 'fixed', bottom: '10%', left: 0, right: 0, height: 120, background: 'white' }}
+          >
+            <Drawer.Title>Percent</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* autoFocus skips fields in a disabled fieldset; onOpenAutoFocus targets the content. */}
+      <Drawer.Root autoFocus>
+        <Drawer.Trigger data-testid="fieldset-trigger">Fieldset</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="fieldset-content"
+            className="bg-white h-[40vh] p-4"
+            onOpenAutoFocus={(event) => push(`openAutoFocus:${name(event.target)}`)}
+          >
+            <Drawer.Title>Fieldset</Drawer.Title>
+            <fieldset disabled>
+              <input aria-label="Disabled" />
+            </fieldset>
+            <input data-testid="fieldset-enabled" aria-label="Enabled" />
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
