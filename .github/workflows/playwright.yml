@@ -18,6 +18,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm type-check
       - run: pnpm test:unit
+      # Installs the packed tarball in an empty project, then imports and type-checks it.
+      - run: pnpm build
+      - run: pnpm check-package
 
   e2e:
     timeout-minutes: 30

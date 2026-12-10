@@ -51,4 +51,37 @@ test.describe('Scrollable content', () => {
     await waitForRest(page.getByTestId('content'));
     await expect(page.getByTestId('content')).toBeVisible();
   });
+
+  test('a real touch scrolls the content, not the drawer, until it reaches the top', async ({
+    page,
+    browserName,
+  }, testInfo) => {
+    test.skip(!testInfo.project.use.hasTouch || browserName !== 'chromium', 'Real touch input needs CDP');
+    const content = page.getByTestId('content');
+    const scroller = page.getByTestId('scroller');
+    const box = (await scroller.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const x = box.x + 20;
+    const drag = async (fromY: number, toY: number) => {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: fromY, id: 1 }] });
+      for (let step = 1; step <= 15; step++) {
+        const y = fromY + ((toY - fromY) * step) / 15;
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y, id: 1 }] });
+      }
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+
+    // Swipe up: the text scrolls and the drawer stays where it is.
+    await drag(box.y + box.height - 40, box.y + 60);
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+    await waitForRest(content);
+    expect(await translateOf(content)).toBe(0);
+
+    // Swipe down while scrolled: the text scrolls back and the drawer stays open.
+    const scrolled = await scroller.evaluate((el) => el.scrollTop);
+    await drag(box.y + 60, box.y + 160);
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeLessThan(scrolled);
+    await waitForRest(content);
+    await expect(content).toBeVisible();
+  });
 });

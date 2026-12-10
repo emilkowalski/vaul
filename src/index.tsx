@@ -25,7 +25,9 @@ import {
   type DrawerContentState,
   type DrawerTriggerProps as PrimitiveTriggerOptions,
 } from '@ui-sdk/react/drawer';
+import { createPortal, flushSync } from 'react-dom';
 import { ScaledBackground } from './background';
+import { frameToContainer, wantsContainerBox } from './container-frame';
 import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
 import { retainForeignLayers } from './foreign-layers';
@@ -44,14 +46,23 @@ import './style.css';
 type OpenChangeDetails = Parameters<NonNullable<PrimitiveProps['onOpenChange']>>[1];
 type SnapPointChangeDetails = Parameters<NonNullable<PrimitiveProps['onSnapPointChange']>>[1];
 
-/** Radix-style dismissal callbacks a `Drawer.Content` can register with its root. */
+/**
+ * Radix-style dismissal callbacks a `Drawer.Content` registers with its root. They run as the
+ * event happens, before UI SDK applies `dismissible` or `modal`, like Radix. `prevented` records
+ * which events a callback prevented, so the close UI SDK asks for next can be refused.
+ */
 type DismissHandlers = {
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onPointerDownOutside?: (event: PointerDownOutsideEvent) => void;
-  onInteractOutside?: (event: PointerDownOutsideEvent) => void;
+  onFocusOutside?: (event: FocusOutsideEvent) => void;
+  onInteractOutside?: (event: PointerDownOutsideEvent | FocusOutsideEvent) => void;
+  prevented: WeakMap<Event, boolean>;
+  /** Runs as a close goes ahead, before UI SDK decides where focus returns. */
+  onClosing?: () => void;
 };
 
-export type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent | MouseEvent }>;
+export type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent }>;
+export type FocusOutsideEvent = CustomEvent<{ originalEvent: FocusEvent }>;
 
 type DrawerContextValue = {
   direction: DrawerDirection;
@@ -59,8 +70,11 @@ type DrawerContextValue = {
   handleOnly: boolean;
   autoFocus: boolean;
   dismissible: boolean;
+  modal: boolean | 'trap-focus';
   open: boolean;
   container: HTMLElement | null | undefined;
+  /** The overlay element, which follows a `container` with the drawer. */
+  overlayRef: React.RefObject<HTMLElement | null>;
   dismissHandlers: React.RefObject<DismissHandlers>;
   setPortalContainer: (container: HTMLElement | null | undefined) => void;
   drag: React.RefObject<DragCallbacks>;
@@ -69,7 +83,8 @@ type DrawerContextValue = {
 type DragCallbacks = {
   onDrag?: DialogProps['onDrag'];
   onRelease?: DialogProps['onRelease'];
-  closingBySwipe: boolean;
+  /** Whether the drawer is open as of the last render, read once a release has settled. */
+  open: boolean;
 };
 
 const DrawerContext = React.createContext<DrawerContextValue | null>(null);
@@ -80,6 +95,18 @@ function useDrawerContext(part: string) {
     throw new Error(`Vaul: <Drawer.${part}> must be used inside <Drawer.Root>.`);
   }
   return context;
+}
+
+/** v1's props for snap points with a fade index. Kept for code that names these types. */
+export interface WithFadeFromProps {
+  snapPoints: SnapPoint[];
+  fadeFromIndex: number;
+}
+
+/** v1's props for snap points without a fade index. Kept for code that names these types. */
+export interface WithoutFadeFromProps {
+  snapPoints?: SnapPoint[];
+  fadeFromIndex?: never;
 }
 
 export type DialogProps = {
@@ -151,7 +178,10 @@ export type DialogProps = {
    * @default true
    */
   setBackgroundColorOnScale?: boolean;
-  /** Renders the drawer inside this element instead of the top layer, like a shadow root. */
+  /**
+   * Keeps the drawer and its overlay inside this element's box, and renders them into it, like a
+   * phone frame on a docs page or a shadow root.
+   */
   container?: HTMLElement | null;
   /**
    * When `true`, the first control inside the drawer is focused as it opens, even on touch
@@ -161,9 +191,9 @@ export type DialogProps = {
    */
   autoFocus?: boolean;
   /** Runs while the drawer is dragged, with how far it is from fully open: 0 open, 1 closed. */
-  onDrag?: (event: PointerEvent | TouchEvent, percentageDragged: number) => void;
-  /** Runs when a drag ends, with whether the drawer stays open. */
-  onRelease?: (event: PointerEvent | TouchEvent, open: boolean) => void;
+  onDrag?: (event: React.PointerEvent<HTMLDivElement>, percentageDragged: number) => void;
+  /** Runs once a drag has been let go and the drawer has decided, with whether it stays open. */
+  onRelease?: (event: React.PointerEvent<HTMLDivElement>, open: boolean) => void;
   /**
    * How the drawer moves. `"pointer"` follows touch, mouse and pen with a spring fitted to iOS
    * sheets. `"scroll-snap"` uses the browser's own scrolling for bottom drawers. `"auto"` picks
@@ -216,7 +246,7 @@ export type DialogProps = {
   fixed?: boolean;
   /** @deprecated The drawer follows the on-screen keyboard on its own. This has no effect. */
   repositionInputs?: boolean;
-  /** @deprecated Vaul no longer restyles `body`. This has no effect. */
+  /** Keeps `shouldScaleBackground` from turning `body` black. */
   noBodyStyles?: boolean;
   /** @deprecated Scroll locking is part of `modal`. This has no effect. */
   disablePreventScroll?: boolean;
@@ -261,7 +291,7 @@ export function Root(props: DialogProps) {
     scrollLockTimeout: _scrollLockTimeout,
     fixed: _fixed,
     repositionInputs: _repositionInputs,
-    noBodyStyles: _noBodyStyles,
+    noBodyStyles = false,
     disablePreventScroll: _disablePreventScroll,
     preventScrollRestoration: _preventScrollRestoration,
     ...rest
@@ -273,10 +303,15 @@ export function Root(props: DialogProps) {
   // Whether the drawer is on screen, which stays true while it animates out.
   const [present, setPresent] = React.useState(open);
   const [portalContainer, setPortalContainer] = React.useState<HTMLElement | null | undefined>(undefined);
-  const dismissHandlers = React.useRef<DismissHandlers>({});
-  const drag = React.useRef<DragCallbacks>({ closingBySwipe: false });
+  const dismissHandlers = React.useRef<DismissHandlers>({ prevented: new WeakMap() });
+  const overlayRef = React.useRef<HTMLElement | null>(null);
+  const drag = React.useRef<DragCallbacks>({ open });
   drag.current.onDrag = onDrag;
   drag.current.onRelease = onRelease;
+  drag.current.open = open;
+  // The snap point the drawer is at, as far as `setActiveSnapPoint` was told, for drawers that
+  // listen without passing `activeSnapPoint`.
+  const reportedSnapPoint = React.useRef<SnapPoint | null | undefined>(activeSnapPoint);
 
   if (open && !present) {
     setPresent(true);
@@ -285,7 +320,7 @@ export function Root(props: DialogProps) {
   React.useEffect(() => (open ? retainForeignLayers() : undefined), [open]);
 
   const handleOpenChange = (next: boolean, details: OpenChangeDetails) => {
-    if (!next && runDismissHandlers(dismissHandlers.current, details.reason, details.event)) {
+    if (!next && dismissalPrevented(dismissHandlers.current, details.reason, details.event)) {
       details.cancel();
       return;
     }
@@ -296,18 +331,20 @@ export function Root(props: DialogProps) {
     if (openProp === undefined) {
       setUncontrolledOpen(next);
     }
-    // Read by `onRelease`, which reports after the drawer has decided, possibly after a very
-    // short close has already finished. So it's only cleared when the drawer opens again.
-    drag.current.closingBySwipe = !next && details.reason === 'swipe';
-    if (!next) onClose?.();
+    if (!next) {
+      dismissHandlers.current.onClosing?.();
+      onClose?.();
+    }
   };
 
   const handleOpenChangeComplete = (next: boolean) => {
     onAnimationEnd?.(next);
     if (next) return;
     setPresent(false);
-    // Like v1, a drawer with snap points opens at its first point again.
-    if (snapPoints?.length && activeSnapPoint !== undefined && activeSnapPoint !== snapPoints[0]) {
+    // Like v1, a drawer with snap points opens at its first point again, and says so.
+    const current = activeSnapPoint !== undefined ? activeSnapPoint : reportedSnapPoint.current;
+    if (snapPoints?.length && current != null && current !== snapPoints[0]) {
+      reportedSnapPoint.current = snapPoints[0];
       setActiveSnapPoint?.(snapPoints[0]!);
     }
   };
@@ -315,6 +352,7 @@ export function Root(props: DialogProps) {
   const handleSnapPointChange = (snapPoint: SnapPoint, details: SnapPointChangeDetails) => {
     onSnapPointChange?.(snapPoint, details);
     if (!details.canceled) {
+      reportedSnapPoint.current = snapPoint;
       setActiveSnapPoint?.(snapPoint);
     }
   };
@@ -328,8 +366,10 @@ export function Root(props: DialogProps) {
     handleOnly,
     autoFocus,
     dismissible,
+    modal,
     open,
     container: container ?? portalContainer,
+    overlayRef,
     dismissHandlers,
     setPortalContainer,
     drag,
@@ -360,6 +400,7 @@ export function Root(props: DialogProps) {
               direction={direction}
               present={present}
               setBackgroundColorOnScale={setBackgroundColorOnScale}
+              noBodyStyles={noBodyStyles}
             />
           ) : null}
           {children}
@@ -379,23 +420,98 @@ function undimmedSnapPoint(snapPoints: SnapPoint[] | undefined, fadeFromIndex: n
   return index > 0 ? snapPoints[Math.min(index, snapPoints.length) - 1] : undefined;
 }
 
-/** Runs Radix-style dismissal callbacks. Returns whether one of them prevented the dismissal. */
-function runDismissHandlers(handlers: DismissHandlers, reason: DrawerOpenChangeReason, event: Event | undefined) {
-  if (reason === 'escape-key' && handlers.onEscapeKeyDown && event) {
-    const [view, prevented] = cancelableView(event as KeyboardEvent);
-    handlers.onEscapeKeyDown(view);
-    return prevented();
-  }
-  if (reason === 'outside-press' && (handlers.onPointerDownOutside || handlers.onInteractOutside)) {
-    const outside = new CustomEvent('dismissableLayer.pointerDownOutside', {
-      cancelable: true,
-      detail: { originalEvent: event as PointerEvent },
-    });
-    handlers.onPointerDownOutside?.(outside);
-    handlers.onInteractOutside?.(outside);
-    return outside.defaultPrevented;
-  }
+/**
+ * Whether a Radix-style callback prevented this close. The callbacks normally ran already, as
+ * the event happened (see `useDismissCallbacks`); if UI SDK got to the event first, they run now.
+ */
+function dismissalPrevented(handlers: DismissHandlers, reason: DrawerOpenChangeReason, event: Event | undefined) {
+  if (!event) return false;
+  const known = handlers.prevented.get(event);
+  if (known !== undefined) return known;
+  if (reason === 'escape-key') return runEscape(handlers, event as KeyboardEvent);
+  if (reason === 'outside-press') return runPointerDownOutside(handlers, event as PointerEvent);
   return false;
+}
+
+function runEscape(handlers: DismissHandlers, event: KeyboardEvent) {
+  let prevented = false;
+  if (handlers.onEscapeKeyDown) {
+    const [view, wasPrevented] = cancelableView(event);
+    handlers.onEscapeKeyDown(view);
+    prevented = wasPrevented();
+  }
+  handlers.prevented.set(event, prevented);
+  return prevented;
+}
+
+function runPointerDownOutside(handlers: DismissHandlers, event: PointerEvent) {
+  const outside = new CustomEvent('dismissableLayer.pointerDownOutside', {
+    cancelable: true,
+    detail: { originalEvent: event },
+  });
+  handlers.onPointerDownOutside?.(outside);
+  handlers.onInteractOutside?.(outside);
+  handlers.prevented.set(event, outside.defaultPrevented);
+  return outside.defaultPrevented;
+}
+
+function runFocusOutside(handlers: DismissHandlers, event: FocusEvent) {
+  const outside = new CustomEvent('dismissableLayer.focusOutside', {
+    cancelable: true,
+    detail: { originalEvent: event },
+  });
+  handlers.onFocusOutside?.(outside);
+  handlers.onInteractOutside?.(outside);
+  handlers.prevented.set(event, outside.defaultPrevented);
+}
+
+/** Open drawer contents, most recently opened last. Only the topmost one handles dismissals. */
+const openContents: HTMLElement[] = [];
+
+/** Whether an event's target is outside a drawer, counting popups lifted above it as inside. */
+function isOutside(content: HTMLElement, target: EventTarget | null) {
+  if (!(target instanceof Node)) return false;
+  if (content.contains(target)) return false;
+  if (target instanceof Element && target.closest('[data-vaul-elevated]')) return false;
+  return true;
+}
+
+/**
+ * Runs Radix's `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside` and
+ * `onInteractOutside` as those events happen, for the topmost open drawer, like Radix. So they run
+ * even when the drawer won't close, as with `dismissible={false}` or `modal={false}`.
+ */
+function useDismissCallbacks(content: HTMLElement | null, open: boolean, handlers: React.RefObject<DismissHandlers>) {
+  React.useEffect(() => {
+    if (!content || !open) return;
+    openContents.push(content);
+    const topmost = () => openContents[openContents.length - 1] === content;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !topmost() || handlers.current.prevented.has(event)) return;
+      if (event.target instanceof Element && event.target.closest('[data-vaul-elevated]')) return;
+      runEscape(handlers.current, event);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!topmost() || handlers.current.prevented.has(event) || !isOutside(content, event.target)) return;
+      runPointerDownOutside(handlers.current, event);
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!topmost() || !isOutside(content, event.target)) return;
+      runFocusOutside(handlers.current, event);
+    };
+
+    const view = content.ownerDocument.defaultView ?? window;
+    view.addEventListener('keydown', onKeyDown, true);
+    view.addEventListener('pointerdown', onPointerDown, true);
+    view.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      openContents.splice(openContents.indexOf(content), 1);
+      view.removeEventListener('keydown', onKeyDown, true);
+      view.removeEventListener('pointerdown', onPointerDown, true);
+      view.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [content, open, handlers]);
 }
 
 export function NestedRoot(props: DialogProps) {
@@ -422,26 +538,35 @@ export const Trigger = React.forwardRef<HTMLButtonElement, TriggerProps>(functio
 
 export type PortalProps = {
   children?: React.ReactNode;
-  /** Renders the drawer inside this element instead of the top layer. */
+  /** Keeps the drawer and its overlay inside this element. See `container` on `Drawer.Root`. */
   container?: HTMLElement | null;
-  /** @deprecated The drawer stays mounted while it animates out on its own. */
+  /** Keeps `Drawer.Content` mounted, hidden, while the drawer is closed. */
   forceMount?: true;
 };
 
-const PortalContext = React.createContext(false);
+const PortalContext = React.createContext<{ forceMount: boolean }>({ forceMount: false });
 
 /**
- * Drawers render in the browser's top layer now, so a portal is no longer needed. `Portal` stays
- * for compatibility, and passes its `container` to the drawer.
+ * Like v1, renders the overlay and content at the end of `document.body`, so the drawer isn't
+ * part of a surrounding `<form>`. The drawer still shows in the browser's top layer. With a
+ * `container`, it renders into that element instead.
  */
-export function Portal({ children, container }: PortalProps) {
-  const { setPortalContainer } = useDrawerContext('Portal');
+export function Portal({ children, container, forceMount }: PortalProps) {
+  const { setPortalContainer, container: rootContainer } = useDrawerContext('Portal');
+  const [mounted, setMounted] = React.useState(false);
+
+  useIsomorphicLayoutEffect(() => setMounted(true), []);
   useIsomorphicLayoutEffect(() => {
     if (container === undefined) return;
     setPortalContainer(container);
     return () => setPortalContainer(undefined);
   }, [container, setPortalContainer]);
-  return <PortalContext.Provider value>{children}</PortalContext.Provider>;
+
+  const content = <PortalContext.Provider value={{ forceMount: !!forceMount }}>{children}</PortalContext.Provider>;
+  // With a container, UI SDK moves the drawer into it.
+  if (container !== undefined || rootContainer) return content;
+  if (!mounted) return null;
+  return createPortal(content, document.body);
 }
 
 export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children'> &
@@ -451,14 +576,19 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function O
   { asChild, children, ...props },
   ref,
 ) {
-  const { snapPoints } = useDrawerContext('Overlay');
+  const { snapPoints, modal, open, overlayRef } = useDrawerContext('Overlay');
   const { element, children: content } = asChildProps(asChild, children);
+  // Like v1, a drawer that leaves the page usable has no overlay to block it.
+  if (modal === false) return null;
+  const hasSnapPoints = !!snapPoints && snapPoints.length > 0;
   return (
     <DrawerBackdrop
       data-vaul-overlay=""
-      data-vaul-snap-points={snapPoints && snapPoints.length > 0 ? 'true' : 'false'}
+      data-vaul-snap-points={open && hasSnapPoints ? 'true' : 'false'}
+      data-vaul-snap-points-overlay={open && hasSnapPoints ? 'true' : 'false'}
+      data-vaul-animate="true"
       {...props}
-      ref={ref}
+      ref={composeRefs(ref, overlayRef)}
       render={renderWith('div', element, stateAttribute, slotOf(props))}
     >
       {content}
@@ -481,9 +611,11 @@ export type ContentProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children
     onEscapeKeyDown?: (event: KeyboardEvent) => void;
     /** Like Radix: runs on a press outside. `preventDefault()` keeps the drawer open. */
     onPointerDownOutside?: (event: PointerDownOutsideEvent) => void;
-    /** Like Radix: runs on a press outside. `preventDefault()` keeps the drawer open. */
-    onInteractOutside?: (event: PointerDownOutsideEvent) => void;
-    /** @deprecated Use `keepMounted`. */
+    /** Like Radix: runs when focus moves outside. */
+    onFocusOutside?: (event: FocusOutsideEvent) => void;
+    /** Like Radix: runs on a press or focus outside. `preventDefault()` keeps the drawer open. */
+    onInteractOutside?: (event: PointerDownOutsideEvent | FocusOutsideEvent) => void;
+    /** Keeps the content mounted, hidden, while the drawer is closed. Same as `keepMounted`. */
     forceMount?: true;
   };
 
@@ -500,24 +632,41 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     onCloseAutoFocus,
     onEscapeKeyDown,
     onPointerDownOutside,
+    onFocusOutside,
     onInteractOutside,
     ...props
   },
   ref,
 ) {
-  const { direction, snapPoints, handleOnly, autoFocus, container, dismissHandlers, drag } =
+  const { direction, snapPoints, handleOnly, autoFocus, container, dismissHandlers, drag, open, overlayRef } =
     useDrawerContext('Content');
+  const portal = React.useContext(PortalContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
   // The element comes and goes as the drawer opens and closes, so effects follow it in state.
   const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
   const width = useWindowWidth();
   const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
 
-  dismissHandlers.current = { onEscapeKeyDown, onPointerDownOutside, onInteractOutside };
+  Object.assign(dismissHandlers.current, { onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside });
 
   React.useEffect(retainDragGate, []);
   useHandleOnly(contentElement, handleOnly);
+  useDismissCallbacks(contentElement, open, dismissHandlers);
   useDragCallbacks(contentElement, drag);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!container || !contentElement) return;
+    const framesContent = wantsContainerBox(contentElement);
+    return frameToContainer(container, () => {
+      const overlay = overlayRef.current;
+      return [
+        framesContent
+          ? contentElement.closest<HTMLElement>('[data-slot="drawer-viewport"]') ?? contentElement.parentElement
+          : null,
+        overlay && (overlay.hasAttribute('data-vaul-framed') || wantsContainerBox(overlay)) ? overlay : null,
+      ];
+    });
+  }, [container, contentElement, overlayRef]);
 
   const resolvedInitialFocus =
     initialFocus ??
@@ -531,15 +680,19 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       ? () => firstFocusable(contentRef.current)
       : undefined);
 
-  const resolvedFinalFocus =
-    finalFocus ??
-    (onCloseAutoFocus
-      ? () => {
-          const event = new Event('vaul.closeAutoFocus', { cancelable: true });
-          onCloseAutoFocus(event);
-          return event.defaultPrevented ? null : triggerOf(contentRef.current);
-        }
-      : undefined);
+  // Radix's `onCloseAutoFocus` runs as the drawer closes, and `preventDefault()` leaves focus
+  // alone. UI SDK reads where focus goes right after `onOpenChange`, so the answer is rendered
+  // synchronously as the close starts.
+  const [keepFocus, setKeepFocus] = React.useState(false);
+  if (open && keepFocus) setKeepFocus(false);
+  dismissHandlers.current.onClosing = onCloseAutoFocus
+    ? () => {
+        const event = new Event('vaul.closeAutoFocus', { cancelable: true });
+        onCloseAutoFocus(event);
+        if (event.defaultPrevented) flushSync(() => setKeepFocus(true));
+      }
+    : undefined;
+  const resolvedFinalFocus = finalFocus ?? (keepFocus ? 'none' : undefined);
 
   return (
     <DrawerContent
@@ -548,6 +701,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       data-vaul-snap-points={snapPoints && snapPoints.length > 0 ? 'true' : 'false'}
       data-vaul-custom-container={container ? 'true' : 'false'}
       data-vaul-handle-only={handleOnly ? '' : undefined}
+      data-vaul-delayed-snap-points="false"
+      data-vaul-animate="true"
       {...props}
       ref={composeRefs(ref, contentRef, setContentElement)}
       style={(state: DrawerContentState) => ({
@@ -556,7 +711,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
         ...style,
       })}
       container={container}
-      keepMounted={keepMounted ?? !!forceMount}
+      keepMounted={keepMounted ?? (!!forceMount || portal.forceMount)}
       initialFocus={resolvedInitialFocus}
       finalFocus={resolvedFinalFocus}
       render={renderWith('div', element, stateAttribute, slotOf(props))}
@@ -575,10 +730,6 @@ function firstFocusable(container: HTMLElement | null) {
   return container?.querySelector<HTMLElement>(FOCUSABLE) ?? container;
 }
 
-function triggerOf(content: HTMLElement | null) {
-  return content?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(content.id)}"]`) : null;
-}
-
 /** With `handleOnly`, only presses that start on the handle can drag. See `drag-gate.ts`. */
 function useHandleOnly(content: HTMLElement | null, handleOnly: boolean) {
   useIsomorphicLayoutEffect(() => {
@@ -589,38 +740,63 @@ function useHandleOnly(content: HTMLElement | null, handleOnly: boolean) {
 }
 
 /**
- * v1's `onDrag` and `onRelease`. UI SDK writes `--drawer-progress` on the content every frame
- * of a drag, so the percentage dragged is read from it rather than computed again.
+ * v1 passed React pointer events from the content to `onDrag` and `onRelease`. These are native
+ * events, read through a view that answers `currentTarget` with the content and `nativeEvent` with
+ * the event itself, so handlers written for v1 keep working.
+ */
+function asContentEvent(event: PointerEvent, content: HTMLElement) {
+  return new Proxy(event, {
+    get(target, property) {
+      if (property === 'currentTarget') return content;
+      if (property === 'nativeEvent') return target;
+      if (property === 'persist' || property === 'isDefaultPrevented' || property === 'isPropagationStopped') {
+        return property === 'persist'
+          ? () => {}
+          : () => (property === 'isDefaultPrevented' ? target.defaultPrevented : false);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as unknown as React.PointerEvent<HTMLDivElement>;
+}
+
+/**
+ * v1's `onDrag` and `onRelease`. UI SDK writes `--drawer-progress` on the content every frame of
+ * a drag, so the percentage dragged is read from it rather than computed again. The listeners sit
+ * on the window because UI SDK prevents the release event, which keeps it from React handlers.
  */
 function useDragCallbacks(content: HTMLElement | null, drag: React.RefObject<DragCallbacks>) {
   React.useEffect(() => {
     if (!content) return;
     let dragging = false;
 
-    const onMove = (event: PointerEvent | TouchEvent) => {
+    const onMove = (event: PointerEvent) => {
       if (!content.hasAttribute('data-dragging')) return;
       dragging = true;
       const progress = parseFloat(content.style.getPropertyValue('--drawer-progress'));
       if (!Number.isNaN(progress)) {
-        drag.current.onDrag?.(event, Math.min(1, Math.max(0, 1 - progress)));
+        drag.current.onDrag?.(asContentEvent(event, content), Math.min(1, Math.max(0, 1 - progress)));
       }
     };
-    const onEnd = (event: PointerEvent | TouchEvent) => {
+    const onEnd = (event: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
-      // On touch, `touchend` and `pointerup` arrive in either order, and the drawer decides
-      // whether to close on its own release handler. Report once that decision is made.
-      setTimeout(() => drag.current.onRelease?.(event, !drag.current.closingBySwipe));
+      // The drawer decides whether to close in its own release handler, which on touch can run
+      // after this one, and the owner of a controlled drawer may refuse. Report what happened once
+      // that's settled: a frame later, the open state has re-rendered.
+      view.requestAnimationFrame(() =>
+        view.setTimeout(() => drag.current.onRelease?.(asContentEvent(event, content), drag.current.open)),
+      );
     };
 
     const view = content.ownerDocument.defaultView ?? window;
-    const moves = ['pointermove', 'touchmove'] as const;
-    const ends = ['pointerup', 'touchend', 'pointercancel', 'touchcancel'] as const;
-    moves.forEach((type) => view.addEventListener(type, onMove as EventListener, { passive: true }));
-    ends.forEach((type) => view.addEventListener(type, onEnd as EventListener, { passive: true }));
+    view.addEventListener('pointermove', onMove, { passive: true });
+    view.addEventListener('pointerup', onEnd, { passive: true });
+    view.addEventListener('pointercancel', onEnd, { passive: true });
     return () => {
-      moves.forEach((type) => view.removeEventListener(type, onMove as EventListener));
-      ends.forEach((type) => view.removeEventListener(type, onEnd as EventListener));
+      view.removeEventListener('pointermove', onMove);
+      view.removeEventListener('pointerup', onEnd);
+      view.removeEventListener('pointercancel', onEnd);
     };
   }, [content, drag]);
 }
@@ -708,7 +884,7 @@ function withAsChild<Props extends object, Element extends HTMLElement>(
 export type CloseProps = Omit<React.ComponentPropsWithoutRef<'button'>, 'value' | 'children'> &
   AsChild & {
     /** Reported as `details.returnValue` in `onOpenChange`, and by a controller's `open()`. */
-    value?: string;
+    value?: string | number;
     /** Runs before the drawer closes. A returned Promise keeps it open until it settles. */
     action?: (event: Event | undefined, details: { source: string }) => unknown;
     children?: React.ReactNode;
@@ -716,7 +892,12 @@ export type CloseProps = Omit<React.ComponentPropsWithoutRef<'button'>, 'value' 
 export type TitleProps = React.ComponentPropsWithoutRef<'h2'> & AsChild;
 export type DescriptionProps = React.ComponentPropsWithoutRef<'p'> & AsChild;
 
-export const Close = withAsChild<CloseProps, HTMLButtonElement>(DrawerClose, 'button', 'Drawer.Close');
+const CloseBase = withAsChild<CloseProps, HTMLButtonElement>(DrawerClose, 'button', 'Drawer.Close');
+
+export const Close = React.forwardRef<HTMLButtonElement, CloseProps>(function Close({ value, ...props }, ref) {
+  return <CloseBase {...props} value={value === undefined ? undefined : String(value)} ref={ref} />;
+});
+Close.displayName = 'Drawer.Close';
 export const Title = withAsChild<TitleProps, HTMLHeadingElement>(DrawerTitle, 'h2', 'Drawer.Title');
 export const Description = withAsChild<DescriptionProps, HTMLParagraphElement>(
   DrawerDescription,

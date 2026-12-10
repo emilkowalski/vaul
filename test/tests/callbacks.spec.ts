@@ -30,8 +30,9 @@ test.describe('Callbacks', () => {
   test('reports a swipe close through onRelease and onDrag', async ({ page }, testInfo) => {
     await swipe(page, page.getByTestId('body'), { dy: 450, duration: 400, pointer: pointerFor(testInfo) });
     await expect(page.getByTestId('content')).toBeHidden();
+    // Reported once the drawer has decided, a frame after the release.
+    await expect.poll(() => log(page)).toContain('release:false');
     const entries = await log(page);
-    expect(entries).toContain('release:false');
     expect(entries).toContain('close');
     expect(entries.find((entry) => entry.startsWith('openChange:false'))).toBeTruthy();
     // onDrag reports how far the drawer has moved toward closing, from 0 to 1.

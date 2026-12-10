@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Drawer } from 'vaul';
 import type { DrawerDirection } from 'vaul';
@@ -64,6 +64,9 @@ const DrawerContent = ({ drawerDirection }: { drawerDirection: DrawerDirection }
 
 export default function Page() {
   const [direction, setDirection] = useState<DrawerDirection>('bottom');
+  // `?noBodyStyles` keeps Vaul from turning the body black.
+  const [noBodyStyles, setNoBodyStyles] = useState(false);
+  useEffect(() => setNoBodyStyles(new URLSearchParams(window.location.search).has('noBodyStyles')), []);
 
   return (
     <div
@@ -80,7 +83,7 @@ export default function Page() {
         <option value="left">Left</option>
         <option value="right">Right</option>
       </select>
-      <Drawer.Root shouldScaleBackground direction={direction}>
+      <Drawer.Root shouldScaleBackground noBodyStyles={noBodyStyles} direction={direction}>
         <Drawer.Trigger asChild>
           <button data-testid="trigger" className="text-2xl">
             Open Drawer

@@ -3,7 +3,6 @@
   "version": "2.0.0-beta.0",
   "description": "Drawer component for React.",
   "main": "./dist/index.js",
-  "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
@@ -11,14 +10,8 @@
   ],
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.mts",
-        "default": "./dist/index.mjs"
-      },
-      "require": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./style.css": "./style.css"
   },
@@ -31,7 +24,8 @@
     "format": "prettier --write .",
     "test": "pnpm test:unit && playwright test",
     "test:unit": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check-package": "node scripts/check-package.js"
   },
   "keywords": [
     "react",
@@ -77,5 +71,6 @@
   },
   "sideEffects": [
     "*.css"
-  ]
+  ],
+  "type": "module"
 }

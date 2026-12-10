@@ -5,11 +5,12 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 ## Requirements
 
 - React 19 or later.
+- An ESM-aware toolchain. Vaul 2 ships ES modules only, because UI SDK does. Next.js, Vite, Remix and other bundlers handle this already. Node can `require()` it from 20.19 and 22.12 on. Jest needs Vaul and `@ui-sdk/*` in `transformIgnorePatterns`' exceptions, or a switch to Vitest.
 - The styles load with the JavaScript. If you bundle CSS yourself, import `vaul/style.css`.
 
 ## What stays the same
 
-`Drawer.Root`, `Trigger`, `Portal`, `Overlay`, `Content`, `Handle`, `Title`, `Description`, `Close` and `NestedRoot` take the same props, including `asChild`. The `data-vaul-*` attributes and `data-state` are still there, so selectors and Tailwind variants keep working, including shadcn/ui's `drawer.tsx` unchanged. `shouldScaleBackground` with `[data-vaul-drawer-wrapper]` scales and rounds the page the same way. Nested drawers step the parent back by the same 16px.
+`Drawer.Root`, `Trigger`, `Portal`, `Overlay`, `Content`, `Handle`, `Title`, `Description`, `Close` and `NestedRoot` take the same props, including `asChild`, and the exported types (`DialogProps`, `WithFadeFromProps`, …) keep their names. `onDrag` and `onRelease` still receive a pointer event whose `currentTarget` is the drawer. The `data-vaul-*` attributes and `data-state` are still there, so selectors and Tailwind variants keep working, including shadcn/ui's `drawer.tsx` unchanged. `data-vaul-animate` and `data-vaul-delayed-snap-points` are kept for selectors but no longer change anything. `shouldScaleBackground` with `[data-vaul-drawer-wrapper]` scales and rounds the page the same way. Nested drawers step the parent back by the same 16px.
 
 ## What feels different
 
@@ -21,9 +22,15 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 
 ## Where it renders
 
-The drawer renders in place, in the browser's top layer, so it sits above everything without a portal or z-index. `Drawer.Portal` is still accepted and does nothing; pass `container` to render inside a specific element, like a shadow root.
+The drawer shows in the browser's top layer, so it sits above everything without a z-index. `Drawer.Portal` still renders it at the end of `<body>`, as in v1, so a drawer inside a `<form>` isn't part of that form, and its `forceMount` keeps the content mounted while closed.
 
-Selects, popovers, menus and toasts that portal into `document.body` while a drawer is open are lifted above it and stay usable. To opt an element out, give it `data-vaul-no-elevate`.
+`container` renders the drawer into that element, like a shadow root. As in v1, where it shows follows its CSS: an overlay or drawer styled `position: absolute` stays inside the container's box and is clipped to its corners; one styled `fixed` covers the screen.
+
+Without `Drawer.Portal`, the drawer renders where it is in your tree.
+
+Selects, popovers and menus from other libraries that portal into `<body>` right after a press, key or focus inside a drawer are lifted above it and stay usable, then put back when they close or the drawer does. Anything else added to `<body>` stays under a modal drawer. To opt an element out, give it `data-vaul-no-elevate`.
+
+With `modal={false}`, `Drawer.Overlay` renders nothing, as in v1, so the page stays usable.
 
 ## New props
 
@@ -46,7 +53,7 @@ Selects, popovers, menus and toasts that portal into `document.body` while a dra
 
 ## Props that no longer do anything
 
-These are still accepted so upgrades compile, and are marked deprecated: `nested` (nesting is automatic), `closeThreshold`, `scrollLockTimeout`, `fixed`, `repositionInputs` (the drawer follows the on-screen keyboard on its own), `noBodyStyles`, `disablePreventScroll` and `preventScrollRestoration` (Vaul no longer restyles `body` or moves the page's scroll).
+These are still accepted so upgrades compile, and are marked deprecated: `nested` (nesting is automatic), `closeThreshold`, `scrollLockTimeout`, `fixed`, `repositionInputs` (the drawer follows the on-screen keyboard on its own), `disablePreventScroll` and `preventScrollRestoration` (Vaul no longer positions `body` or moves the page's scroll to lock it). `noBodyStyles` still keeps `shouldScaleBackground` from turning `body` black.
 
 ## Testing with jsdom
 
@@ -61,5 +68,7 @@ globalThis.ResizeObserver ??= class {
 ```
 
 ## Fixed along the way
+
+Radix's `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside` and `onInteractOutside` run as the event happens, as before, including when the drawer won't close. `onCloseAutoFocus` with `preventDefault()` leaves focus alone.
 
 Swipes that fought page scroll, drawers jumping when the keyboard opened, broken `position: fixed` layouts, the iOS back gesture closing the page, third-party selects and popovers stuck under the drawer, nested horizontal drawers, `style.css` missing from `exports`, a stray selector in the stylesheet, React 19 warnings, and styles that beat your own (Vaul's defaults now use `:where()`).

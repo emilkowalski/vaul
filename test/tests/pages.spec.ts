@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { collectErrors, openDrawer, waitForRest } from './helpers';
+import { swipe } from './gesture';
+import { collectErrors, openDrawer, pointerFor, waitForRest } from './helpers';
 
 const pages = [
   '/',
@@ -68,27 +69,43 @@ test.describe('Reduced motion', () => {
   test('fades the drawer in place instead of sliding it', async ({ page }) => {
     await page.goto('/without-scaled-background');
     const content = page.getByTestId('content');
-    await page.getByTestId('trigger').click();
-    await expect(content).toBeVisible();
-    // Sample the opening: it never travels, but it does fade.
-    const samples = await content.evaluate(async (el) => {
+    // Open and sample from inside the page, so no frame of the fade is missed. The fade may sit
+    // on the drawer or on the viewport around it, so the opacity is what reaches the screen.
+    const samples = await page.evaluate(async () => {
+      document.querySelector<HTMLElement>('[data-testid="trigger"]')!.click();
       const out: { y: number; opacity: number }[] = [];
-      for (let i = 0; i < 12; i++) {
-        const [, y = '0'] = getComputedStyle(el).translate.split(' ');
-        out.push({ y: parseFloat(y) || 0, opacity: Number(getComputedStyle(el).opacity) });
+      for (let i = 0; i < 30; i++) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
+        const el = document.querySelector<HTMLElement>('[data-testid="content"]');
+        if (!el) continue;
+        let opacity = 1;
+        for (let node: Element | null = el; node; node = node.parentElement) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        const [, y = '0'] = getComputedStyle(el).translate.split(' ');
+        out.push({ y: parseFloat(y) || 0, opacity });
       }
       return out;
     });
     expect(Math.max(...samples.map((sample) => Math.abs(sample.y)))).toBeLessThan(1);
+    expect(Math.min(...samples.map((sample) => sample.opacity))).toBeLessThan(0.9);
     await waitForRest(content);
     await expect(content).toHaveCSS('opacity', '1');
   });
 
-  test('still closes from a swipe', async ({ page }) => {
+  test('still follows and closes from a swipe', async ({ page }, testInfo) => {
     await page.goto('/without-scaled-background');
     await openDrawer(page);
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('content')).toBeHidden();
+    const content = page.getByTestId('content');
+    const height = (await content.boundingBox())!.height;
+    const measured = await swipe(page, content, {
+      dy: height * 0.8,
+      duration: 400,
+      at: { x: 40, y: 300 },
+      pointer: pointerFor(testInfo),
+      measure: '[data-vaul-drawer]',
+    });
+    expect(measured!.y).toBeGreaterThan(height * 0.5);
+    await expect(content).toBeHidden();
   });
 });

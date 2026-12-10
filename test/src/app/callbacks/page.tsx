@@ -7,8 +7,13 @@ import { Drawer } from 'vaul';
 function Callbacks() {
   const params = useSearchParams();
   const handleOnly = params.get('handleOnly') === 'true';
+  // With `?refuse=true`, the owner keeps the drawer open whatever it asks for.
+  const refuse = params.get('refuse') === 'true';
+  const [open, setOpen] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [lastDrag, setLastDrag] = useState<number | null>(null);
+  const [dragTarget, setDragTarget] = useState('none');
+  const [noDrag, setNoDrag] = useState(true);
   const push = (entry: string) => setLog((current) => [...current, entry]);
 
   return (
@@ -19,12 +24,20 @@ function Callbacks() {
         ))}
       </ol>
       <div data-testid="last-drag">{lastDrag === null ? 'none' : lastDrag.toFixed(2)}</div>
+      <div data-testid="drag-target">{dragTarget}</div>
       <Drawer.Root
         handleOnly={handleOnly}
-        onOpenChange={(open, details) => push(`openChange:${open}:${details.reason}`)}
+        open={refuse ? true : open}
+        onOpenChange={(next, details) => {
+          push(`openChange:${next}:${details.reason}`);
+          if (!refuse) setOpen(next);
+        }}
         onClose={() => push('close')}
         onAnimationEnd={(open) => push(`animationEnd:${open}`)}
-        onDrag={(_, percentage) => setLastDrag(percentage)}
+        onDrag={(event, percentage) => {
+          setLastDrag(percentage);
+          setDragTarget(event.currentTarget.dataset.testid ?? 'unknown');
+        }}
         onRelease={(_, open) => push(`release:${open}`)}
       >
         <Drawer.Trigger data-testid="trigger" className="border rounded-md px-4 py-2">
@@ -43,11 +56,14 @@ function Callbacks() {
             />
             <div
               data-testid="no-drag"
-              data-vaul-no-drag=""
+              data-vaul-no-drag={noDrag ? '' : undefined}
               className="h-24 bg-zinc-100 rounded grid place-items-center"
             >
               data-vaul-no-drag
             </div>
+            <button data-testid="toggle-no-drag" onClick={() => setNoDrag((value) => !value)}>
+              {noDrag ? 'Allow dragging above' : 'Block dragging above'}
+            </button>
             <div data-testid="body" className="flex-1 bg-zinc-50 rounded grid place-items-center">
               Body
             </div>

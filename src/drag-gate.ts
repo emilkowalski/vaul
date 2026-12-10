@@ -3,9 +3,12 @@
  * on the pressed element, when the press starts, in its own document-level listeners. Window
  * capture listeners run before those, so this is where Vaul's opt-outs are translated:
  *
- * - `data-vaul-no-drag` on any element becomes `data-drawer-no-drag`.
+ * - `data-vaul-no-drag` on any element becomes `data-drawer-no-drag` for that one press, so
+ *   removing `data-vaul-no-drag` later makes the element draggable again.
  * - With `handleOnly`, the content itself carries `data-drawer-no-drag`, and it's lifted only
- *   for a press that starts on the handle, until that press either moves or ends.
+ *   for a press that starts on the handle.
+ *
+ * Both are undone on the press's next move or end, or after a second regardless.
  */
 
 const NO_DRAG = 'data-drawer-no-drag';
@@ -13,16 +16,32 @@ const START_EVENTS = ['pointerdown', 'touchstart'] as const;
 const END_EVENTS = ['pointermove', 'touchmove', 'pointerup', 'touchend', 'pointercancel', 'touchcancel'] as const;
 
 let users = 0;
-let lifted: Element | null = null;
+/** The changes made for the current press, undone when it moves or ends. */
+let undo: Array<() => void> = [];
 let restoreTimer = 0;
+let listening = false;
 
 function restore() {
   window.clearTimeout(restoreTimer);
-  if (lifted) {
-    lifted.setAttribute(NO_DRAG, '');
-    lifted = null;
+  undo.forEach((fn) => fn());
+  undo = [];
+  if (listening) {
+    END_EVENTS.forEach((type) => window.removeEventListener(type, restore, true));
+    listening = false;
   }
-  END_EVENTS.forEach((type) => window.removeEventListener(type, restore, true));
+}
+
+/** Undo this press's changes on its next move or end. */
+function scheduleRestore() {
+  window.clearTimeout(restoreTimer);
+  restoreTimer = window.setTimeout(restore, 1000);
+  // Wait a task so a touch press's `touchstart`, which follows its `pointerdown`, still sees the
+  // changes.
+  window.setTimeout(() => {
+    if (listening || undo.length === 0) return;
+    listening = true;
+    END_EVENTS.forEach((type) => window.addEventListener(type, restore, true));
+  });
 }
 
 function onStart(event: Event) {
@@ -32,26 +51,23 @@ function onStart(event: Event) {
   const content = target.closest('[data-vaul-drawer]');
   if (!content) return;
 
+  // `pointerdown` and `touchstart` both start a touch press; the second one finds it prepared.
+  if (undo.length > 0) return;
+
   const optedOut = target.closest('[data-vaul-no-drag]');
   if (optedOut && content.contains(optedOut) && !optedOut.hasAttribute(NO_DRAG)) {
     optedOut.setAttribute(NO_DRAG, '');
+    undo.push(() => optedOut.removeAttribute(NO_DRAG));
   }
-
-  // `pointerdown` and `touchstart` both start a touch press; the second one finds it already lifted.
-  if (lifted) return;
 
   const handle = target.closest('[data-vaul-handle]');
   if (handle && content.hasAttribute('data-vaul-handle-only') && content.hasAttribute(NO_DRAG)) {
     content.removeAttribute(NO_DRAG);
-    lifted = content;
-    // Wait a task so a touch press's `touchstart`, which follows its `pointerdown`, still sees the
-    // lift. Then put the attribute back on the next move or end, or after a second regardless.
-    window.setTimeout(() => {
-      if (lifted !== content) return;
-      END_EVENTS.forEach((type) => window.addEventListener(type, restore, true));
-    });
-    restoreTimer = window.setTimeout(restore, 1000);
+    // Only put it back while handle-only is still on.
+    undo.push(() => content.hasAttribute('data-vaul-handle-only') && content.setAttribute(NO_DRAG, ''));
   }
+
+  if (undo.length > 0) scheduleRestore();
 }
 
 /** Starts the window listeners while at least one drawer's content is mounted. */

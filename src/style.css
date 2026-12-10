@@ -9,7 +9,7 @@
  * with `position: fixed` and `bottom: 0` themselves (shadcn's drawer still is), which would pull
  * them out of that viewport, so those are neutralized here.
  */
-[data-vaul-drawer][data-vaul-drawer] {
+[data-vaul-drawer][data-vaul-drawer]:not([data-vaul-measuring]) {
   position: relative;
   inset: auto;
 }
@@ -138,4 +138,17 @@
   background: transparent;
   color: inherit;
   overflow: visible;
+}
+
+/* A drawer with a `container` stays over that element's box. See `container-frame.ts`. */
+[data-vaul-framed] {
+  position: fixed !important;
+  inset: auto !important;
+  top: var(--vaul-frame-top) !important;
+  left: var(--vaul-frame-left) !important;
+  width: var(--vaul-frame-width) !important;
+  height: var(--vaul-frame-height) !important;
+  max-width: none !important;
+  max-height: none !important;
+  clip-path: inset(0 round var(--vaul-frame-radius));
 }
