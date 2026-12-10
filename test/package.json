@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "devDependencies": {
+    "@radix-ui/react-tooltip": "1.2.8",
     "@types/node": "^22.10.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

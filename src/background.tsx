@@ -102,18 +102,16 @@ function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
  * it doesn't keep a transform that would trap `position: fixed` children.
  */
 function WrapperBridge({ outletRef, origin, present, blackBody }: BridgeProps) {
-  const [wrapper, setWrapper] = React.useState<HTMLElement | null>(null);
   // Read when attaching, so a new ref identity on a re-render doesn't reattach mid-animation.
   const latestRef = React.useRef(outletRef);
   latestRef.current = outletRef;
 
   useIsomorphicLayoutEffect(() => {
-    setWrapper(document.querySelector<HTMLElement>(WRAPPER_SELECTOR));
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
     const outletRef = latestRef.current;
-    if (!wrapper || !outletRef || !present) return;
+    if (!outletRef || !present) return;
+    // Looked up on each open, like v1, so a wrapper mounted after the drawer is found too.
+    const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
+    if (!wrapper) return;
 
     const restoreWrapper = snapshotStyles(wrapper, WRAPPER_PROPERTIES);
     wrapper.style.transformOrigin = origin;
@@ -128,7 +126,7 @@ function WrapperBridge({ outletRef, origin, present, blackBody }: BridgeProps) {
       restoreWrapper();
       restoreBody?.();
     };
-  }, [wrapper, present, origin, blackBody]);
+  }, [present, origin, blackBody]);
 
   return null;
 }

@@ -61,3 +61,80 @@ function unframe(el: HTMLElement) {
   el.removeAttribute(FRAMED);
   ['top', 'left', 'width', 'height', 'radius'].forEach((key) => el.style.removeProperty(`--vaul-frame-${key}`));
 }
+
+type Side = 'top' | 'right' | 'bottom' | 'left';
+const CROSS: Record<Side, [Side, Side]> = {
+  top: ['left', 'right'],
+  bottom: ['left', 'right'],
+  left: ['top', 'bottom'],
+  right: ['top', 'bottom'],
+};
+
+/**
+ * v1 drawers were placed by their own `position: fixed` and insets, so a floating drawer like
+ * `fixed bottom-8 right-8 w-[400px]` sat 32px off the bottom and right edges. Vaul's stylesheet
+ * resets those insets so UI SDK's viewport can place the drawer; this carries them over as
+ * margins instead: the gap from the edge the drawer comes from, and its offsets along that edge.
+ * Returns a function that puts the element's own margins back.
+ */
+export function keepInsets(el: HTMLElement, side: Side) {
+  // Without a layout box, computed insets keep `auto` instead of resolving to pixels.
+  el.setAttribute('data-vaul-measuring', 'insets');
+  const style = getComputedStyle(el);
+  const placed = style.position === 'fixed' || style.position === 'absolute';
+  const insets = { top: style.top, right: style.right, bottom: style.bottom, left: style.left };
+  el.removeAttribute('data-vaul-measuring');
+  if (!placed) return () => {};
+
+  // An offset worth carrying over: not `auto` or zero, and a percentage only across the width,
+  // which is what percentage margins resolve against.
+  const offset = (key: Side) => {
+    const value = insets[key];
+    if (value === 'auto' || value === '0px') return false;
+    return !value.endsWith('%') || key === 'left' || key === 'right';
+  };
+  const margins: Partial<Record<Side, string>> = {};
+  if (offset(side)) margins[side] = insets[side];
+  const [start, end] = CROSS[side];
+  if (offset(start) || offset(end)) {
+    // `auto` on the other side pushes the drawer against the offset one, as the inset did.
+    margins[start] = insets[start];
+    margins[end] = insets[end];
+  }
+
+  const before = Object.keys(margins).map((key) => {
+    const property = `margin-${key}`;
+    return [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const;
+  });
+  for (const [key, value] of Object.entries(margins)) el.style.setProperty(`margin-${key}`, value!);
+  return () => before.forEach(([property, value, priority]) => el.style.setProperty(property, value, priority));
+}
+
+const adopted = new WeakMap<ShadowRoot, Set<string>>();
+
+/**
+ * Vaul's and UI SDK's styles are added to the document, which a shadow root doesn't see. When a
+ * drawer renders into one, the stylesheets that style drawers are copied into it, once per root.
+ */
+export function adoptDrawerStyles(root: ShadowRoot) {
+  const doc = root.ownerDocument;
+  if (!('adoptedStyleSheets' in root) || typeof CSSStyleSheet === 'undefined') return;
+  const seen = adopted.get(root) ?? new Set<string>();
+  adopted.set(root, seen);
+  const sheets = [...Array.from(doc.styleSheets), ...(doc.adoptedStyleSheets ?? [])];
+  const copies: CSSStyleSheet[] = [];
+  for (const sheet of sheets) {
+    let text: string;
+    try {
+      text = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
+    } catch {
+      continue; // A cross-origin stylesheet can't be read.
+    }
+    if (seen.has(text) || !/data-vaul|drawer-viewport|drawer-backdrop/.test(text)) continue;
+    seen.add(text);
+    const copy = new CSSStyleSheet();
+    copy.replaceSync(text);
+    copies.push(copy);
+  }
+  if (copies.length) root.adoptedStyleSheets = [...root.adoptedStyleSheets, ...copies];
+}

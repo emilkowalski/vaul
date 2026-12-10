@@ -7,7 +7,7 @@ import { bindPersistentLayer } from '@ui-sdk/core';
  * treat presses on them as outside presses.
  *
  * So while a drawer is open, an element added straight to `<body>` right after someone pressed,
- * typed or focused inside a drawer (or inside a popup already lifted this way) is treated as that
+ * hovered, typed or focused inside a drawer (or inside a popup already lifted this way) is treated as that
  * drawer's popup. It's moved into the top layer above the drawer and bound as a UI SDK persistent
  * layer, which keeps it usable, keeps presses in it from dismissing the drawer, and raises it
  * above popups that open after it. Anything else added to `<body>` stays under the modal drawer.
@@ -24,7 +24,8 @@ const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TE
 const ELEVATED = 'data-vaul-elevated';
 /** How long after an interaction inside a drawer a new body element still counts as its popup. */
 const OWNERSHIP_WINDOW = 1000;
-const INTERACTIONS = ['pointerdown', 'keydown', 'focusin'] as const;
+// `pointerover` covers hover popups, like a tooltip or hover card on something in the drawer.
+const INTERACTIONS = ['pointerdown', 'pointerover', 'keydown', 'focusin'] as const;
 /** Layers that always go above drawers. */
 const ALWAYS_ABOVE = '[data-vaul-elevate], [data-sonner-toaster]';
 

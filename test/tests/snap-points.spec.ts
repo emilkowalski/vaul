@@ -72,6 +72,8 @@ test.describe('Snap points', () => {
     // Below the last snap point the page stays usable, like v1's fadeFromIndex.
     await expect.poll(() => overlay.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeLessThan(0.05);
     await expect(page.getByTestId('content')).not.toHaveAttribute('aria-modal', 'true');
+    // v1's attribute says whether the overlay is dimming.
+    await expect(overlay).toHaveAttribute('data-vaul-snap-points-overlay', 'false');
   });
 });
 
@@ -86,6 +88,7 @@ test.describe('Snap points, dimmed at the last one', () => {
     await waitForRest(content);
     const overlay = page.locator('[data-vaul-overlay]');
     await expect.poll(() => overlay.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.95);
+    await expect(overlay).toHaveAttribute('data-vaul-snap-points-overlay', 'true');
   });
 });
 

@@ -7,6 +7,7 @@ const pages = [
   '/',
   '/callbacks',
   '/compat',
+  '/compat-2',
   '/controlled',
   '/default-open',
   '/different-directions',

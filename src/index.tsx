@@ -25,9 +25,9 @@ import {
   type DrawerContentState,
   type DrawerTriggerProps as PrimitiveTriggerOptions,
 } from '@ui-sdk/react/drawer';
-import { createPortal, flushSync } from 'react-dom';
+import { createPortal } from 'react-dom';
 import { ScaledBackground } from './background';
-import { frameToContainer, wantsContainerBox } from './container-frame';
+import { adoptDrawerStyles, frameToContainer, keepInsets, wantsContainerBox } from './container-frame';
 import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
 import { retainForeignLayers } from './foreign-layers';
@@ -58,7 +58,6 @@ type DismissHandlers = {
   onInteractOutside?: (event: PointerDownOutsideEvent | FocusOutsideEvent) => void;
   prevented: WeakMap<Event, boolean>;
   /** Runs as a close goes ahead, before UI SDK decides where focus returns. */
-  onClosing?: () => void;
 };
 
 export type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent }>;
@@ -72,11 +71,12 @@ type DrawerContextValue = {
   dismissible: boolean;
   modal: boolean | 'trap-focus';
   open: boolean;
-  container: HTMLElement | null | undefined;
+  container: Container | null | undefined;
   /** The overlay element, which follows a `container` with the drawer. */
   overlayRef: React.RefObject<HTMLElement | null>;
+  overlayDimmed: boolean;
   dismissHandlers: React.RefObject<DismissHandlers>;
-  setPortalContainer: (container: HTMLElement | null | undefined) => void;
+  setPortalContainer: (container: Container | null | undefined) => void;
   drag: React.RefObject<DragCallbacks>;
 };
 
@@ -182,7 +182,7 @@ export type DialogProps = {
    * Keeps the drawer and its overlay inside this element's box, and renders them into it, like a
    * phone frame on a docs page or a shadow root.
    */
-  container?: HTMLElement | null;
+  container?: Container | null;
   /**
    * When `true`, the first control inside the drawer is focused as it opens, even on touch
    * screens. By default a keyboard open focuses the first control and a touch open focuses the
@@ -302,7 +302,7 @@ export function Root(props: DialogProps) {
   const open = openProp ?? uncontrolledOpen;
   // Whether the drawer is on screen, which stays true while it animates out.
   const [present, setPresent] = React.useState(open);
-  const [portalContainer, setPortalContainer] = React.useState<HTMLElement | null | undefined>(undefined);
+  const [portalContainer, setPortalContainer] = React.useState<Container | null | undefined>(undefined);
   const dismissHandlers = React.useRef<DismissHandlers>({ prevented: new WeakMap() });
   const overlayRef = React.useRef<HTMLElement | null>(null);
   const drag = React.useRef<DragCallbacks>({ open });
@@ -312,6 +312,7 @@ export function Root(props: DialogProps) {
   // The snap point the drawer is at, as far as `setActiveSnapPoint` was told, for drawers that
   // listen without passing `activeSnapPoint`.
   const reportedSnapPoint = React.useRef<SnapPoint | null | undefined>(activeSnapPoint);
+  const [restingSnapPoint, setRestingSnapPoint] = React.useState<SnapPoint | null | undefined>(undefined);
 
   if (open && !present) {
     setPresent(true);
@@ -331,16 +332,14 @@ export function Root(props: DialogProps) {
     if (openProp === undefined) {
       setUncontrolledOpen(next);
     }
-    if (!next) {
-      dismissHandlers.current.onClosing?.();
-      onClose?.();
-    }
+    if (!next) onClose?.();
   };
 
   const handleOpenChangeComplete = (next: boolean) => {
     onAnimationEnd?.(next);
     if (next) return;
     setPresent(false);
+    setRestingSnapPoint(undefined);
     // Like v1, a drawer with snap points opens at its first point again, and says so.
     const current = activeSnapPoint !== undefined ? activeSnapPoint : reportedSnapPoint.current;
     if (snapPoints?.length && current != null && current !== snapPoints[0]) {
@@ -353,11 +352,18 @@ export function Root(props: DialogProps) {
     onSnapPointChange?.(snapPoint, details);
     if (!details.canceled) {
       reportedSnapPoint.current = snapPoint;
+      setRestingSnapPoint(snapPoint);
       setActiveSnapPoint?.(snapPoint);
     }
   };
 
   const resolvedModalAbove = modalAbove ?? undimmedSnapPoint(snapPoints, fadeFromIndex);
+  // Whether the overlay is dimming the page, for v1's `data-vaul-snap-points-overlay`.
+  const currentSnapPoint = activeSnapPoint ?? restingSnapPoint ?? snapPoints?.[0];
+  const overlayDimmed =
+    !snapPoints?.length ||
+    resolvedModalAbove === undefined ||
+    snapPoints.indexOf(currentSnapPoint as SnapPoint) > snapPoints.indexOf(resolvedModalAbove);
   const resolvedPhysics = snapToSequentialPoint ? { ...physics, skipSnapPoints: false } : physics;
 
   const context: DrawerContextValue = {
@@ -368,8 +374,10 @@ export function Root(props: DialogProps) {
     dismissible,
     modal,
     open,
-    container: container ?? portalContainer,
+    // Like Radix, the portal's own container wins over the root's.
+    container: portalContainer ?? container,
     overlayRef,
+    overlayDimmed,
     dismissHandlers,
     setPortalContainer,
     drag,
@@ -391,7 +399,7 @@ export function Root(props: DialogProps) {
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
       driver={handleOnly ? 'pointer' : driver}
       physics={resolvedPhysics}
-      container={container ?? portalContainer}
+      container={portalContainer ?? container}
     >
       <RootContext.Provider value>
         <DrawerContext.Provider value={context}>
@@ -519,6 +527,8 @@ export function NestedRoot(props: DialogProps) {
 }
 
 type AsChild = { asChild?: boolean };
+/** Where a drawer renders: an element, or a shadow root. */
+type Container = Element | DocumentFragment;
 
 export type TriggerProps = Omit<React.ComponentPropsWithoutRef<'button'>, 'children'> &
   PrimitiveTriggerOptions &
@@ -539,7 +549,7 @@ export const Trigger = React.forwardRef<HTMLButtonElement, TriggerProps>(functio
 export type PortalProps = {
   children?: React.ReactNode;
   /** Keeps the drawer and its overlay inside this element. See `container` on `Drawer.Root`. */
-  container?: HTMLElement | null;
+  container?: Container | null;
   /** Keeps `Drawer.Content` mounted, hidden, while the drawer is closed. */
   forceMount?: true;
 };
@@ -564,7 +574,8 @@ export function Portal({ children, container, forceMount }: PortalProps) {
 
   const content = <PortalContext.Provider value={{ forceMount: !!forceMount }}>{children}</PortalContext.Provider>;
   // With a container, UI SDK moves the drawer into it.
-  if (container !== undefined || rootContainer) return content;
+  // `null` means no container, as in Radix: the drawer goes to `<body>`.
+  if (container != null || rootContainer) return content;
   if (!mounted) return null;
   return createPortal(content, document.body);
 }
@@ -580,7 +591,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function O
   { asChild, children, forceMount: _forceMount, ...props },
   ref,
 ) {
-  const { snapPoints, modal, open, overlayRef } = useDrawerContext('Overlay');
+  const { snapPoints, modal, open, overlayRef, overlayDimmed } = useDrawerContext('Overlay');
   const composedRef = React.useMemo(() => composeRefs(ref, overlayRef), [ref, overlayRef]);
   const { element, children: content } = asChildProps(asChild, children);
   // Like v1, a drawer that leaves the page usable has no overlay to block it.
@@ -590,7 +601,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function O
     <DrawerBackdrop
       data-vaul-overlay=""
       data-vaul-snap-points={open && hasSnapPoints ? 'true' : 'false'}
-      data-vaul-snap-points-overlay={open && hasSnapPoints ? 'true' : 'false'}
+      data-vaul-snap-points-overlay={open && overlayDimmed ? 'true' : 'false'}
       data-vaul-animate="true"
       {...props}
       ref={composedRef}
@@ -661,10 +672,24 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   useDismissCallbacks(contentElement, open, dismissHandlers);
   useDragCallbacks(contentElement, drag);
 
+  // Inside a shadow root, the drawer needs Vaul's and UI SDK's styles copied in first.
   useIsomorphicLayoutEffect(() => {
-    if (!container || !contentElement) return;
+    const root = contentElement?.getRootNode();
+    if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) adoptDrawerStyles(root);
+  }, [contentElement]);
+
+  // A floating drawer keeps its offsets from the screen's edges, as in v1.
+  useIsomorphicLayoutEffect(() => {
+    if (!contentElement) return;
+    return keepInsets(contentElement, direction);
+  }, [contentElement, direction]);
+
+  useIsomorphicLayoutEffect(() => {
+    // A shadow root's box is its host's.
+    const box = typeof ShadowRoot !== 'undefined' && container instanceof ShadowRoot ? container.host : container;
+    if (!(box instanceof HTMLElement) || !contentElement) return;
     const framesContent = wantsContainerBox(contentElement);
-    return frameToContainer(container, () => {
+    return frameToContainer(box, () => {
       const overlay = overlayRef.current;
       return [
         framesContent
@@ -684,25 +709,43 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
           // Passing any function makes UI SDK treat focus as chosen, so the default is spelled out:
           // the drawer itself, unless `autoFocus` asks for its first field. That keeps a touch open
           // from popping up the keyboard, as v1 did.
-          return event.defaultPrevented || !autoFocus ? contentRef.current : firstFocusable(contentRef.current);
+          if (event.defaultPrevented) {
+            // The handler may have focused something itself; keep that.
+            const active = document.activeElement;
+            return active instanceof HTMLElement && contentRef.current?.contains(active) ? active : contentRef.current;
+          }
+          return autoFocus ? firstFocusable(contentRef.current) : contentRef.current;
         }
       : autoFocus
       ? () => firstFocusable(contentRef.current)
       : undefined);
 
-  // Radix's `onCloseAutoFocus` runs as the drawer closes, and `preventDefault()` leaves focus
-  // alone. UI SDK reads where focus goes right after `onOpenChange`, so the answer is rendered
-  // synchronously as the close starts.
-  const [keepFocus, setKeepFocus] = React.useState(false);
-  if (open && keepFocus) setKeepFocus(false);
-  dismissHandlers.current.onClosing = onCloseAutoFocus
-    ? () => {
-        const event = new Event('vaul.closeAutoFocus', { cancelable: true });
-        onCloseAutoFocus(event);
-        if (event.defaultPrevented) flushSync(() => setKeepFocus(true));
-      }
-    : undefined;
-  const resolvedFinalFocus = finalFocus ?? (keepFocus ? 'none' : undefined);
+  // Radix's `onCloseAutoFocus` runs once the drawer has closed and the page is usable again, so
+  // the handler can focus something on the page; `preventDefault()` leaves focus where it is. UI
+  // SDK's own focus return is turned off for it, and Vaul returns focus to the trigger itself.
+  const closeAutoFocus = React.useRef(onCloseAutoFocus);
+  closeAutoFocus.current = onCloseAutoFocus;
+  const wasOpen = React.useRef(open);
+  useIsomorphicLayoutEffect(() => {
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
+    const content = contentRef.current;
+    if (!closing || !closeAutoFocus.current || finalFocus !== undefined || !content) return;
+    const focusWasInside = () => {
+      const active = document.activeElement;
+      return !active || active === document.body || content.contains(active);
+    };
+    const hadFocus = focusWasInside();
+    const timer = setTimeout(() => {
+      const event = new Event('vaul.closeAutoFocus', { cancelable: true });
+      closeAutoFocus.current?.(event);
+      if (event.defaultPrevented || !hadFocus || !focusWasInside()) return;
+      const trigger = content.id ? document.querySelector<HTMLElement>(`[aria-controls="${content.id}"]`) : null;
+      trigger?.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(timer);
+  }, [open]);
+  const resolvedFinalFocus = finalFocus ?? (onCloseAutoFocus ? 'none' : undefined);
 
   return (
     <DrawerContent

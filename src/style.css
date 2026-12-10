@@ -1,7 +1,8 @@
 /*
  * Vaul's look on top of UI SDK's drawer. UI SDK positions the drawer and moves it with the
  * `translate` property, and sets the overlay's opacity, so these rules leave both alone.
- * Every rule is wrapped in :where() so your own styles always win.
+ * Visual defaults are wrapped in :where() so your own styles win. The exceptions are the rules
+ * that hand the drawer's position to UI SDK, and the handle's, which keep v1's specificity.
  */
 
 /*
@@ -12,6 +13,9 @@
 [data-vaul-drawer][data-vaul-drawer]:not([data-vaul-measuring]) {
   position: relative;
   inset: auto;
+}
+[data-vaul-drawer][data-vaul-measuring='insets'] {
+  display: none !important;
 }
 
 :where([data-vaul-drawer]) {
