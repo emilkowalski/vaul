@@ -362,3 +362,13 @@ test("an email field with React's autoFocus keeps its value as typing starts", a
   await page.keyboard.type('x');
   await expect(input).toHaveValue('foo@example.comx');
 });
+
+test('a selection onOpenAutoFocus queues for later still applies', async ({ page }) => {
+  await page.getByTestId('deferred-select-trigger').focus();
+  await page.keyboard.press('Enter');
+  const input = page.getByTestId('deferred-select-input');
+  await expect(input).toBeFocused();
+  await page.waitForTimeout(300);
+  await page.keyboard.type('x');
+  await expect(input).toHaveValue('x');
+});

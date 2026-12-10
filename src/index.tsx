@@ -906,16 +906,26 @@ function dispatchOn(target: HTMLElement | null, type: string, handler: ((event: 
   return event;
 }
 
+/** The inputs UI SDK selects the text of as it focuses them, when they're filled. */
+const SELECTED_ON_FOCUS = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
+
 /**
  * For a field that already has focus: UI SDK selects a filled field's text right after focusing
- * it, which would replace what's typed next. Its `select()` is skipped for that moment, which
- * also covers fields like `email` that have no selection to save and put back.
+ * it, which would replace what's typed next. That one `select()` call, made right away, is
+ * skipped; it also covers fields like `email` that have no selection to save and put back. Any
+ * later call, like one an `onOpenAutoFocus` handler queued, selects as usual.
  */
 function keepSelection(el: HTMLElement) {
-  if (el instanceof HTMLInputElement && !Object.prototype.hasOwnProperty.call(el, 'select')) {
-    el.select = () => {};
-    queueMicrotask(() => delete (el as { select?: unknown }).select);
-  }
+  const selects =
+    el instanceof HTMLInputElement &&
+    SELECTED_ON_FOCUS.has(el.type) &&
+    !!el.value &&
+    el.getAttribute('aria-expanded') !== 'true' &&
+    !Object.prototype.hasOwnProperty.call(el, 'select');
+  if (!selects) return el;
+  const restore = () => delete (el as { select?: unknown }).select;
+  el.select = restore;
+  queueMicrotask(restore);
   return el;
 }
 

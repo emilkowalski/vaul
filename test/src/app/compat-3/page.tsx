@@ -539,6 +539,28 @@ export default function Page() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+
+      {/* onOpenAutoFocus focuses a filled field and selects its text a moment later. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="deferred-select-trigger">Deferred select</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="deferred-select-content"
+            className="bg-white h-[30vh] p-4"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              const input = (event.target as HTMLElement).querySelector<HTMLInputElement>(
+                '[data-testid=deferred-select-input]',
+              )!;
+              input.focus();
+              queueMicrotask(() => input.select());
+            }}
+          >
+            <Drawer.Title>Deferred select</Drawer.Title>
+            <input data-testid="deferred-select-input" type="email" defaultValue="foo@example.com" />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }
