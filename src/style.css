@@ -22,8 +22,8 @@
 
 /*
  * Opening focuses the drawer itself, for screen readers; it isn't a control, so no ring. One
- * pseudo-class of specificity, to beat resets like Tailwind's `:-moz-focusring`, while any focus
- * utility on the drawer still wins.
+ * pseudo-class of specificity, to beat resets like Tailwind v3's `:-moz-focusring`. Unlayered, so
+ * it also beats layered utilities like Tailwind v4's; a ring needs an unlayered rule.
  */
 :where([data-vaul-drawer]):focus {
   outline: none;

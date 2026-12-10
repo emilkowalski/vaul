@@ -323,12 +323,21 @@ test('a drawer focused on open from the keyboard draws no focus ring around itse
   expect(await content.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
 });
 
-test('a non-modal drawer leaves focus where it was', async ({ page }) => {
+test('a non-modal drawer opened from the keyboard closes on Escape', async ({ page }) => {
   await page.getByTestId('nonmodal-keep-trigger').focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('nonmodal-keep-content')).toBeVisible();
-  await page.waitForTimeout(300);
-  await expect(page.getByTestId('nonmodal-keep-trigger')).toBeFocused();
+  const content = page.getByTestId('nonmodal-keep-content');
+  await waitForRest(content);
+  await page.keyboard.press('Escape');
+  await expect(content).toBeHidden();
+});
+
+test('a non-modal drawer opened with a click closes on Escape', async ({ page }) => {
+  await page.getByTestId('nonmodal-keep-trigger').click();
+  const content = page.getByTestId('nonmodal-keep-content');
+  await waitForRest(content);
+  await page.keyboard.press('Escape');
+  await expect(content).toBeHidden();
 });
 
 test("a field with React's autoFocus keeps focus as the drawer opens", async ({ page }) => {
@@ -336,5 +345,9 @@ test("a field with React's autoFocus keeps focus as the drawer opens", async ({ 
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('react-autofocus-content')).toBeVisible();
   await page.waitForTimeout(300);
-  await expect(page.getByTestId('react-autofocus-input')).toBeFocused();
+  const input = page.getByTestId('react-autofocus-input');
+  await expect(input).toBeFocused();
+  // Its text isn't selected, so typing adds to it.
+  await page.keyboard.type('!');
+  await expect(input).toHaveValue('preset query!');
 });

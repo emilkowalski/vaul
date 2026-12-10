@@ -100,8 +100,11 @@ test.describe('Dragging', () => {
 test.describe('Dragging with real input', () => {
   test('a trusted mouse drag closes it', async ({ page }, testInfo) => {
     test.skip(!!testInfo.project.use.hasTouch, 'Mouse input on desktop projects');
+    await waitForRest(page.getByTestId('content'));
     const box = (await page.getByTestId('content').boundingBox())!;
-    await page.mouse.move(box.x + at.x, box.y + at.y);
+    // Higher than `at`, below the close buttons, so the drag clears half the drawer even after the
+    // drag slop.
+    await page.mouse.move(box.x + at.x, box.y + 160);
     await page.mouse.down();
     // Stay inside the viewport: Playwright's Firefox reports bogus coordinates outside it.
     const end = page.viewportSize()!.height - 10;

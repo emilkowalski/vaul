@@ -793,20 +793,20 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
               active instanceof HTMLElement &&
               active !== document.body &&
               (containsDeep(contentRef.current, active) || modal !== true);
-            return kept ? active : contentRef.current;
+            return kept ? keepSelection(active) : contentRef.current;
           }
           return autoFocus ? firstFocusable(contentRef.current) : contentRef.current;
         }
       : autoFocus
       ? () => firstFocusable(contentRef.current)
       : // v1 left focus where it was. A modal drawer makes the page inert, so the closest is the
-        // drawer itself, not its first field; a non-modal one keeps v1's behavior.
+        // drawer itself, not its first field. A non-modal one too: UI SDK only closes it on Escape
+        // while focus is inside.
         () => {
           // A field React's own `autoFocus` already focused keeps it.
           const active = deepActiveElement();
-          const focused = active instanceof HTMLElement && active !== document.body;
-          const keep = focused && (containsDeep(contentRef.current, active) || modal === false);
-          return keep ? active : contentRef.current;
+          const keep = active instanceof HTMLElement && containsDeep(contentRef.current, active);
+          return keep ? keepSelection(active) : contentRef.current;
         });
 
   // Radix's `onCloseAutoFocus` runs once the drawer has closed and the page is usable again, so
@@ -904,6 +904,27 @@ function dispatchOn(target: HTMLElement | null, type: string, handler: ((event: 
   target.dispatchEvent(event);
   target.removeEventListener(type, handler);
   return event;
+}
+
+/**
+ * For a field that already has focus: UI SDK selects a filled field's text right after focusing
+ * it, which would replace what's typed next. Its caret and selection are put back after that.
+ */
+function keepSelection(el: HTMLElement) {
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    let start: number | null = null;
+    let end: number | null = null;
+    let direction: 'forward' | 'backward' | 'none' | null = null;
+    try {
+      ({ selectionStart: start, selectionEnd: end, selectionDirection: direction } = el);
+    } catch {
+      // Inputs like `number` have no selection.
+    }
+    if (start !== null && end !== null) {
+      queueMicrotask(() => el.setSelectionRange(start, end, direction ?? undefined));
+    }
+  }
+  return el;
 }
 
 /** The focused element, looking inside shadow roots. */

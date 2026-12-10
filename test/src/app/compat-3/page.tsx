@@ -509,7 +509,7 @@ export default function Page() {
         </Drawer.Portal>
       </Drawer.Root>
 
-      {/* Non-modal, with no focus handlers: focus stays where it was, as in v1. */}
+      {/* Non-modal, with no focus handlers: Escape still closes it. */}
       <Drawer.Root modal={false}>
         <Drawer.Trigger data-testid="nonmodal-keep-trigger">Non-modal keeps focus</Drawer.Trigger>
         <Drawer.Portal>
@@ -526,7 +526,7 @@ export default function Page() {
         <Drawer.Portal>
           <Drawer.Content data-testid="react-autofocus-content" className="bg-white h-[30vh] p-4">
             <Drawer.Title>React autoFocus</Drawer.Title>
-            <input data-testid="react-autofocus-input" autoFocus />
+            <input data-testid="react-autofocus-input" autoFocus defaultValue="preset query" />
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
