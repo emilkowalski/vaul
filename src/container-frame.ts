@@ -98,6 +98,8 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
     ? style.marginLeft === 'auto' && style.marginRight === 'auto'
     : style.marginTop === 'auto' && style.marginBottom === 'auto';
   const sizedByInsets = (vertical ? style.height : style.width) === 'auto';
+  const crossSizedByInsets = (vertical ? style.width : style.height) === 'auto';
+  const minimum = vertical ? style.minHeight : style.minWidth;
   // Vertical percentages resolve against the height, but vertical margins against the width, so
   // those become pixels: a probe with the inset as its height, in the same containing block.
   for (const key of ['top', 'bottom'] as const) {
@@ -130,7 +132,17 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   }
 
   const properties: Array<[string, string]> = Object.entries(margins).map(([key, value]) => [`margin-${key}`, value!]);
-  if (spans) properties.push(['flex-grow', '1']);
+  if (spans) {
+    properties.push(['flex-grow', '1']);
+    // Without its own minimum, a flex item won't shrink below its content, so tall content would
+    // push it past the top inset instead of scrolling inside it.
+    if (minimum === 'auto' || minimum === '0px') properties.push([vertical ? 'min-height' : 'min-width', '0px']);
+  }
+  // Centered with both sides set and no size across: as wide as the space between, as in v1, so
+  // a `max-w-*` caps it, rather than shrinking to its content.
+  if (centered && crossSizedByInsets && insets[start] !== 'auto' && insets[end] !== 'auto') {
+    properties.push([vertical ? 'width' : 'height', `calc(100% - ${insets[start]} - ${insets[end]})`]);
+  }
   const before = properties.map(
     ([property]) => [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const,
   );

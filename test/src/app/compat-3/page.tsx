@@ -432,6 +432,35 @@ export default function Page() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+
+      {/* Centered with auto margins and a max width, but no width of its own. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="max-centered-trigger">Centered, max width</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="max-centered-content"
+            className="fixed bottom-4 inset-x-4 mx-auto max-w-md bg-white p-4"
+          >
+            <Drawer.Title>Hi</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Sized by its insets, with content taller than the space that scrolls inside it. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="span-scroll-trigger">Spans insets, scrolls</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="span-scroll-content"
+            className="fixed inset-x-0 inset-y-[40px] flex flex-col bg-white"
+          >
+            <Drawer.Title>Spans and scrolls</Drawer.Title>
+            <div data-testid="span-scroll-area" className="min-h-0 flex-1 overflow-y-auto">
+              <div style={{ height: 1500 }}>Tall</div>
+            </div>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }

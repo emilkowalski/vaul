@@ -261,3 +261,27 @@ test('a percentage inset follows its container as it resizes', async ({ page }) 
     })
     .toBe(25);
 });
+
+test('a centered drawer with a max width fills the space between its insets up to it', async ({ page }) => {
+  await openDrawer(page, 'max-centered-trigger', 'max-centered-content');
+  const content = page.getByTestId('max-centered-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  const expected = Math.min(448, viewport.width - 32);
+  expect(Math.round(box.width)).toBe(expected);
+  expect(Math.abs(box.x - (viewport.width - box.width) / 2)).toBeLessThan(1.5);
+  expect(Math.round(viewport.height - (box.y + box.height))).toBe(16);
+});
+
+test('a drawer sized by its insets keeps them with tall content, which scrolls inside it', async ({ page }) => {
+  await openDrawer(page, 'span-scroll-trigger', 'span-scroll-content');
+  const content = page.getByTestId('span-scroll-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const height = page.viewportSize()!.height;
+  expect(Math.round(box.y)).toBe(40);
+  expect(Math.round(height - (box.y + box.height))).toBe(40);
+  const area = page.getByTestId('span-scroll-area');
+  expect(await area.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+});
