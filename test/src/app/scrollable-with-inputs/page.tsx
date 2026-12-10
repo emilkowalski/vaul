@@ -7,12 +7,12 @@ export default function Page() {
     <div className="w-screen h-screen bg-white p-8 flex justify-center items-center" data-vaul-drawer-wrapper="">
       <Drawer.Root>
         <Drawer.Trigger asChild>
-          <button>Open Drawer</button>
+          <button data-testid="trigger">Open Drawer</button>
         </Drawer.Trigger>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 bg-black/40" />
-          <Drawer.Content className="bg-white flex flex-col fixed bottom-0 left-0 right-0 max-h-[82vh] rounded-t-[10px]">
-            <div className="max-w-md w-full mx-auto overflow-auto p-4 rounded-t-[10px]">
+          <Drawer.Content data-testid="content" className="bg-white flex flex-col fixed bottom-0 left-0 right-0 max-h-[82vh] rounded-t-[10px]">
+            <div data-testid="scroller" className="max-w-md w-full mx-auto overflow-auto p-4 rounded-t-[10px]">
               <input className="border border-gray-400 my-8" placeholder="Input" />
               <p>
                 But I must explain to you how all this mistaken idea of denouncing pleasure and praising pain was born

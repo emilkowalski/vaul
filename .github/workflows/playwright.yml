@@ -1,28 +1,54 @@
-name: Playwright Tests
+name: Tests
 on:
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+
 jobs:
-  test:
-    timeout-minutes: 60
+  unit:
     runs-on: ubuntu-latest
-    container:
-        image: mcr.microsoft.com/playwright:v1.41.2
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v3
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm install -g pnpm@8.8.0
-      - run: pnpm install
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm type-check
+      - run: pnpm test:unit
+
+  e2e:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job per device, so each gets the whole runner and gesture timing stays steady.
+        include:
+          - { project: chromium, browser: chromium }
+          - { project: firefox, browser: firefox }
+          - { project: webkit, browser: webkit }
+          - { project: iphone, browser: webkit }
+          - { project: iphone-se, browser: webkit }
+          - { project: iphone-landscape, browser: webkit }
+          - { project: pixel, browser: chromium }
+          - { project: ipad, browser: webkit }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: npx playwright install
-      - run: pnpm test || exit 1
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+      - run: pnpm exec playwright test --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.project }}
           path: playwright-report/
-          retention-days: 30
+          retention-days: 14

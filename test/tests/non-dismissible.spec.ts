@@ -1,35 +1,38 @@
-import { test, expect } from '@playwright/test';
-import { openDrawer } from './helpers';
-import { ANIMATION_DURATION } from './constants';
-
-test.beforeEach(async ({ page }) => {
-  await page.goto('/non-dismissible');
-});
+import { expect, test } from '@playwright/test';
+import { swipe } from './gesture';
+import { openDrawer, pointerFor } from './helpers';
 
 test.describe('Non-dismissible', () => {
-  test('should not close on background interaction', async ({ page }) => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/non-dismissible');
     await openDrawer(page);
-    // Click on the background
-    await page.mouse.click(0, 0);
-    await page.waitForTimeout(ANIMATION_DURATION);
+  });
+
+  test('stays open on Escape', async ({ page }) => {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
     await expect(page.getByTestId('content')).toBeVisible();
   });
 
-  test('should not close when dragged down', async ({ page }) => {
-    await openDrawer(page);
-    await page.hover('[data-vaul-drawer]');
-    await page.mouse.down();
-    await page.mouse.move(0, 800);
-    await page.mouse.up();
-    await page.waitForTimeout(ANIMATION_DURATION);
+  test('stays open on an outside press', async ({ page }) => {
+    await page.mouse.click(10, 10);
+    await page.waitForTimeout(400);
     await expect(page.getByTestId('content')).toBeVisible();
   });
 
-  test('should close when the dismiss button is clicked', async ({ page }) => {
-    await openDrawer(page);
+  test('stays open after a swipe down', async ({ page }, testInfo) => {
+    await swipe(page, page.getByTestId('content'), {
+      dy: 400,
+      duration: 300,
+      at: { x: 40, y: 200 },
+      pointer: pointerFor(testInfo),
+    });
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId('content')).toBeVisible();
+  });
 
+  test('closes from its own button', async ({ page }) => {
     await page.getByTestId('dismiss-button').click();
-    await page.waitForTimeout(ANIMATION_DURATION);
-    await expect(page.getByTestId('content')).not.toBeVisible();
+    await expect(page.getByTestId('content')).toBeHidden();
   });
 });

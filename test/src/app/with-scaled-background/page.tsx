@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import clsx from 'clsx';
 import { Drawer } from 'vaul';
-import { DrawerDirection } from 'vaul/src/types';
+import type { DrawerDirection } from 'vaul';
 
 const CenteredContent = () => {
   return (

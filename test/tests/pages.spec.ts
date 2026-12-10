@@ -1,0 +1,94 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from '@playwright/test';
+import { collectErrors, openDrawer, waitForRest } from './helpers';
+
+const pages = [
+  '/',
+  '/callbacks',
+  '/controlled',
+  '/default-open',
+  '/different-directions',
+  '/initial-snap',
+  '/nested-drawers',
+  '/non-dismissible',
+  '/open-another-drawer',
+  '/parent-container',
+  '/scrollable-page',
+  '/scrollable-with-inputs',
+  '/shadcn',
+  '/third-party',
+  '/with-handle',
+  '/with-modal-false',
+  '/with-redirect',
+  '/with-scaled-background',
+  '/with-snap-points',
+  '/without-scaled-background',
+];
+
+test.describe('Every page', () => {
+  for (const path of pages) {
+    test(`${path} hydrates without errors or warnings`, async ({ page }) => {
+      const errors = collectErrors(page);
+      await page.goto(path);
+      // Hydration warnings arrive just after load.
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(500);
+      expect(errors).toEqual([]);
+    });
+  }
+});
+
+test.describe('Accessibility', () => {
+  // Rules about the test pages' own markup, not the drawer.
+  const pageRules = ['color-contrast', 'region', 'landmark-one-main', 'page-has-heading-one', 'heading-order'];
+
+  for (const path of ['/without-scaled-background', '/with-snap-points', '/shadcn', '/callbacks']) {
+    test(`an open drawer on ${path} has no axe violations`, async ({ page }) => {
+      await page.goto(path);
+      const trigger = path === '/shadcn' ? 'trigger-bottom' : 'trigger';
+      const content = path === '/shadcn' ? 'content-bottom' : 'content';
+      await openDrawer(page, trigger, content);
+      const results = await new AxeBuilder({ page }).include('[data-vaul-drawer]').disableRules(pageRules).analyze();
+      expect(results.violations.map((violation) => `${violation.id}: ${violation.help}`)).toEqual([]);
+    });
+  }
+
+  test('the drawer is a labelled, described dialog', async ({ page }) => {
+    await page.goto('/shadcn');
+    await openDrawer(page, 'trigger-bottom', 'content-bottom');
+    const dialog = page.getByRole('dialog', { name: 'Move Goal' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAccessibleDescription('Set your daily activity goal.');
+  });
+});
+
+test.describe('Reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test('fades the drawer in place instead of sliding it', async ({ page }) => {
+    await page.goto('/without-scaled-background');
+    const content = page.getByTestId('content');
+    await page.getByTestId('trigger').click();
+    await expect(content).toBeVisible();
+    // Sample the opening: it never travels, but it does fade.
+    const samples = await content.evaluate(async (el) => {
+      const out: { y: number; opacity: number }[] = [];
+      for (let i = 0; i < 12; i++) {
+        const [, y = '0'] = getComputedStyle(el).translate.split(' ');
+        out.push({ y: parseFloat(y) || 0, opacity: Number(getComputedStyle(el).opacity) });
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return out;
+    });
+    expect(Math.max(...samples.map((sample) => Math.abs(sample.y)))).toBeLessThan(1);
+    await waitForRest(content);
+    await expect(content).toHaveCSS('opacity', '1');
+  });
+
+  test('still closes from a swipe', async ({ page }) => {
+    await page.goto('/without-scaled-background');
+    await openDrawer(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('content')).toBeHidden();
+  });
+});

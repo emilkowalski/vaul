@@ -1,147 +1,77 @@
-[data-vaul-drawer] {
-  touch-action: none;
-  will-change: transform;
-  transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1);
-  animation-duration: 0.5s;
-  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+/*
+ * Vaul's look on top of UI SDK's drawer. UI SDK positions the drawer and moves it with the
+ * `translate` property, and sets the overlay's opacity, so these rules leave both alone.
+ * Every rule is wrapped in :where() so your own styles always win.
+ */
+
+/*
+ * The drawer sits in a full-screen viewport that UI SDK positions it in. v1 drawers were placed
+ * with `position: fixed` and `bottom: 0` themselves (shadcn's drawer still is), which would pull
+ * them out of that viewport, so those are neutralized here.
+ */
+[data-vaul-drawer][data-vaul-drawer] {
+  position: relative;
+  inset: auto;
 }
 
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-state='open'] {
-  animation-name: slideFromBottom;
-}
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-state='closed'] {
-  animation-name: slideToBottom;
+:where([data-vaul-drawer]) {
+  --vaul-stack: var(--drawer-stack, 0);
+  --vaul-nested-scale: calc(1 - var(--vaul-stack) * var(--vaul-nested-scale-step, 0));
 }
 
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='top'][data-state='open'] {
-  animation-name: slideFromTop;
+/* A drawer steps back as a drawer opened from inside it rises, and follows that drawer's drag. */
+:where([data-vaul-drawer][data-vaul-drawer-direction='bottom']) {
+  transform: scale(var(--vaul-nested-scale)) translate3d(0, calc(var(--vaul-stack) * -16px), 0);
 }
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='top'][data-state='closed'] {
-  animation-name: slideToTop;
+:where([data-vaul-drawer][data-vaul-drawer-direction='top']) {
+  transform: scale(var(--vaul-nested-scale)) translate3d(0, calc(var(--vaul-stack) * 16px), 0);
 }
-
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='left'][data-state='open'] {
-  animation-name: slideFromLeft;
+:where([data-vaul-drawer][data-vaul-drawer-direction='right']) {
+  transform: scale(var(--vaul-nested-scale)) translate3d(calc(var(--vaul-stack) * -16px), 0, 0);
 }
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='left'][data-state='closed'] {
-  animation-name: slideToLeft;
-}
-
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='right'][data-state='open'] {
-  animation-name: slideFromRight;
-}
-[data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='right'][data-state='closed'] {
-  animation-name: slideToRight;
+:where([data-vaul-drawer][data-vaul-drawer-direction='left']) {
+  transform: scale(var(--vaul-nested-scale)) translate3d(calc(var(--vaul-stack) * 16px), 0, 0);
 }
 
-[data-vaul-drawer][data-vaul-snap-points='true'][data-vaul-drawer-direction='bottom'] {
-  transform: translate3d(0, var(--initial-transform, 100%), 0);
-}
-
-[data-vaul-drawer][data-vaul-snap-points='true'][data-vaul-drawer-direction='top'] {
-  transform: translate3d(0, calc(var(--initial-transform, 100%) * -1), 0);
-}
-
-[data-vaul-drawer][data-vaul-snap-points='true'][data-vaul-drawer-direction='left'] {
-  transform: translate3d(calc(var(--initial-transform, 100%) * -1), 0, 0);
-}
-
-[data-vaul-drawer][data-vaul-snap-points='true'][data-vaul-drawer-direction='right'] {
-  transform: translate3d(var(--initial-transform, 100%), 0, 0);
-}
-
-[data-vaul-drawer][data-vaul-delayed-snap-points='true'][data-vaul-drawer-direction='top'] {
-  transform: translate3d(0, var(--snap-point-height, 0), 0);
-}
-
-[data-vaul-drawer][data-vaul-delayed-snap-points='true'][data-vaul-drawer-direction='bottom'] {
-  transform: translate3d(0, var(--snap-point-height, 0), 0);
-}
-
-[data-vaul-drawer][data-vaul-delayed-snap-points='true'][data-vaul-drawer-direction='left'] {
-  transform: translate3d(var(--snap-point-height, 0), 0, 0);
-}
-
-[data-vaul-drawer][data-vaul-delayed-snap-points='true'][data-vaul-drawer-direction='right'] {
-  transform: translate3d(var(--snap-point-height, 0), 0, 0);
-}
-
-[data-vaul-overlay][data-vaul-snap-points='false'] {
-  animation-duration: 0.5s;
-  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
-}
-[data-vaul-overlay][data-vaul-snap-points='false'][data-state='open'] {
-  animation-name: fadeIn;
-}
-[data-vaul-overlay][data-state='closed'] {
-  animation-name: fadeOut;
-}
-
-[data-vaul-animate='false'] {
-  animation: none !important;
-}
-
-[data-vaul-overlay][data-vaul-snap-points='true'] {
-  opacity: 0;
-  transition: opacity 0.5s cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-[data-vaul-overlay][data-vaul-snap-points='true'] {
-  opacity: 1;
-}
-
-[data-vaul-drawer]:not([data-vaul-custom-container='true'])::after {
+/*
+ * Fills the gap behind the drawer's attached edge when it's pulled past its largest snap point.
+ * The rubber band stretches less than 24px, so a short strip is enough.
+ */
+:where([data-vaul-drawer]:not([data-vaul-custom-container='true']))::after {
   content: '';
   position: absolute;
   background: inherit;
-  background-color: inherit;
+  pointer-events: none;
 }
-
-[data-vaul-drawer][data-vaul-drawer-direction='top']::after {
-  top: initial;
+:where([data-vaul-drawer][data-vaul-drawer-direction='bottom'])::after {
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 48px;
+}
+:where([data-vaul-drawer][data-vaul-drawer-direction='top'])::after {
   bottom: 100%;
   left: 0;
   right: 0;
-  height: 200%;
+  height: 48px;
 }
-
-[data-vaul-drawer][data-vaul-drawer-direction='bottom']::after {
-  top: 100%;
-  bottom: initial;
-  left: 0;
-  right: 0;
-  height: 200%;
-}
-
-[data-vaul-drawer][data-vaul-drawer-direction='left']::after {
-  left: initial;
+:where([data-vaul-drawer][data-vaul-drawer-direction='left'])::after {
   right: 100%;
   top: 0;
   bottom: 0;
-  width: 200%;
+  width: 48px;
 }
-
-[data-vaul-drawer][data-vaul-drawer-direction='right']::after {
+:where([data-vaul-drawer][data-vaul-drawer-direction='right'])::after {
   left: 100%;
-  right: initial;
   top: 0;
   bottom: 0;
-  width: 200%;
+  width: 48px;
 }
 
-[data-vaul-overlay][data-vaul-snap-points='true']:not([data-vaul-snap-points-overlay='true']):not(
-    [data-state='closed']
-  ) {
-  opacity: 0;
-}
-
-[data-vaul-overlay][data-vaul-snap-points-overlay='true'] {
-  opacity: 1;
-}
-
-[data-vaul-handle] {
+:where([data-vaul-handle]) {
   display: block;
   position: relative;
+  flex-shrink: 0;
   opacity: 0.7;
   background: #e2e2e4;
   margin-left: auto;
@@ -149,108 +79,63 @@
   height: 5px;
   width: 32px;
   border-radius: 1rem;
-  touch-action: pan-y;
+  border: 0;
+  padding: 0;
+  appearance: none;
+  cursor: grab;
+  transition: opacity 150ms ease;
 }
 
-[data-vaul-handle]:hover,
-[data-vaul-handle]:active {
-  opacity: 1;
-}
-
-[data-vaul-handle-hitarea] {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: max(100%, 2.75rem); /* 44px */
-  height: max(100%, 2.75rem); /* 44px */
-  touch-action: inherit;
+:where([data-vaul-drawer][data-dragging]) :where([data-vaul-handle]) {
+  cursor: grabbing;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  [data-vaul-drawer] {
-    user-select: none;
-  }
-}
-
-@media (pointer: fine) {
-  [data-vaul-handle-hitarea]: {
-    width: 100%;
-    height: 100%;
-  }
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
+  :where([data-vaul-handle]:hover) {
     opacity: 1;
   }
 }
 
-@keyframes fadeOut {
-  to {
-    opacity: 0;
+:where([data-vaul-handle]:active) {
+  opacity: 1;
+}
+
+:where([data-vaul-handle]:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+
+/* Expands the handle's hit area to a 44×44 tap target on touch screens. */
+:where([data-vaul-handle-hitarea]) {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100%, 2.75rem);
+  height: max(100%, 2.75rem);
+}
+
+@media (pointer: fine) {
+  :where([data-vaul-handle-hitarea]) {
+    width: max(100%, 2rem);
+    height: max(100%, 1.25rem);
   }
 }
 
-@keyframes slideFromBottom {
-  from {
-    transform: translate3d(0, var(--initial-transform, 100%), 0);
-  }
-  to {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes slideToBottom {
-  to {
-    transform: translate3d(0, var(--initial-transform, 100%), 0);
-  }
-}
-
-@keyframes slideFromTop {
-  from {
-    transform: translate3d(0, calc(var(--initial-transform, 100%) * -1), 0);
-  }
-  to {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes slideToTop {
-  to {
-    transform: translate3d(0, calc(var(--initial-transform, 100%) * -1), 0);
-  }
-}
-
-@keyframes slideFromLeft {
-  from {
-    transform: translate3d(calc(var(--initial-transform, 100%) * -1), 0, 0);
-  }
-  to {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes slideToLeft {
-  to {
-    transform: translate3d(calc(var(--initial-transform, 100%) * -1), 0, 0);
-  }
-}
-
-@keyframes slideFromRight {
-  from {
-    transform: translate3d(var(--initial-transform, 100%), 0, 0);
-  }
-  to {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes slideToRight {
-  to {
-    transform: translate3d(var(--initial-transform, 100%), 0, 0);
-  }
+/*
+ * Popups from other libraries that portal to <body> while a drawer is open are moved into the top
+ * layer above it (see foreign-layers.ts). That makes them popovers, so the browser's default
+ * popover styles (centered, bordered, padded, with a canvas background) are undone here. An author
+ * style of any specificity still wins over these.
+ */
+:where([data-vaul-elevated]) {
+  inset: auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
 }
