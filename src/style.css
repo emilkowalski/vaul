@@ -68,7 +68,9 @@
   width: 48px;
 }
 
-:where([data-vaul-handle]) {
+/* Plain attribute selectors, like v1: with snap points the handle is a <button>, and resets such as
+   Tailwind's preflight (button { background-color: transparent }) must not erase it. */
+[data-vaul-handle] {
   display: block;
   position: relative;
   flex-shrink: 0;
@@ -86,17 +88,17 @@
   transition: opacity 150ms ease;
 }
 
-:where([data-vaul-drawer][data-dragging]) :where([data-vaul-handle]) {
+[data-vaul-drawer][data-dragging] [data-vaul-handle] {
   cursor: grabbing;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :where([data-vaul-handle]:hover) {
+  [data-vaul-handle]:hover {
     opacity: 1;
   }
 }
 
-:where([data-vaul-handle]:active) {
+[data-vaul-handle]:active {
   opacity: 1;
 }
 
@@ -106,7 +108,7 @@
 }
 
 /* Expands the handle's hit area to a 44×44 tap target on touch screens. */
-:where([data-vaul-handle-hitarea]) {
+[data-vaul-handle-hitarea] {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -116,7 +118,7 @@
 }
 
 @media (pointer: fine) {
-  :where([data-vaul-handle-hitarea]) {
+  [data-vaul-handle-hitarea] {
     width: max(100%, 2rem);
     height: max(100%, 1.25rem);
   }

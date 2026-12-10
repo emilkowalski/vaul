@@ -6,6 +6,7 @@ import { collectErrors, openDrawer, pointerFor, waitForRest } from './helpers';
 const pages = [
   '/',
   '/callbacks',
+  '/compat',
   '/controlled',
   '/default-open',
   '/different-directions',
@@ -14,6 +15,7 @@ const pages = [
   '/non-dismissible',
   '/open-another-drawer',
   '/parent-container',
+  '/playground',
   '/scrollable-page',
   '/scrollable-with-inputs',
   '/shadcn',

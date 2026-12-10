@@ -570,13 +570,18 @@ export function Portal({ children, container, forceMount }: PortalProps) {
 }
 
 export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children'> &
-  AsChild & { children?: React.ReactNode };
+  AsChild & {
+    children?: React.ReactNode;
+    /** @deprecated Radix's prop. The overlay mounts and unmounts with the content. */
+    forceMount?: true;
+  };
 
 export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function Overlay(
-  { asChild, children, ...props },
+  { asChild, children, forceMount: _forceMount, ...props },
   ref,
 ) {
   const { snapPoints, modal, open, overlayRef } = useDrawerContext('Overlay');
+  const composedRef = React.useMemo(() => composeRefs(ref, overlayRef), [ref, overlayRef]);
   const { element, children: content } = asChildProps(asChild, children);
   // Like v1, a drawer that leaves the page usable has no overlay to block it.
   if (modal === false) return null;
@@ -588,7 +593,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function O
       data-vaul-snap-points-overlay={open && hasSnapPoints ? 'true' : 'false'}
       data-vaul-animate="true"
       {...props}
-      ref={composeRefs(ref, overlayRef)}
+      ref={composedRef}
       render={renderWith('div', element, stateAttribute, slotOf(props))}
     >
       {content}
@@ -644,6 +649,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   const contentRef = React.useRef<HTMLDivElement>(null);
   // The element comes and goes as the drawer opens and closes, so effects follow it in state.
   const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
+  // Stable, so a callback ref isn't detached and reattached on every render.
+  const composedRef = React.useMemo(() => composeRefs(ref, contentRef, setContentElement), [ref]);
   const width = useWindowWidth();
   const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
 
@@ -674,7 +681,10 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       ? () => {
           const event = new Event('vaul.openAutoFocus', { cancelable: true });
           onOpenAutoFocus(event);
-          return event.defaultPrevented ? contentRef.current : firstFocusable(contentRef.current);
+          // Passing any function makes UI SDK treat focus as chosen, so the default is spelled out:
+          // the drawer itself, unless `autoFocus` asks for its first field. That keeps a touch open
+          // from popping up the keyboard, as v1 did.
+          return event.defaultPrevented || !autoFocus ? contentRef.current : firstFocusable(contentRef.current);
         }
       : autoFocus
       ? () => firstFocusable(contentRef.current)
@@ -704,7 +714,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       data-vaul-delayed-snap-points="false"
       data-vaul-animate="true"
       {...props}
-      ref={composeRefs(ref, contentRef, setContentElement)}
+      ref={composedRef}
       style={(state: DrawerContentState) => ({
         // How much smaller a drawer gets per drawer stacked above it, as in v1.
         ...({ '--vaul-nested-scale-step': width ? NESTED_DISPLACEMENT / width : 0 } as React.CSSProperties),

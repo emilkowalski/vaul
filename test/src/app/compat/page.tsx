@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { toast, Toaster } from 'sonner';
 import { Drawer } from 'vaul';
 
 /** v1 and Radix contracts that apps rely on. */
@@ -9,6 +10,12 @@ export default function Page() {
   const push = (entry: string) => setLog((current) => [...current, entry]);
   const [submits, setSubmits] = useState(0);
   const [behind, setBehind] = useState(0);
+  const [toastClicks, setToastClicks] = useState(0);
+  const [, rerender] = useState(0);
+  const countRefCalls = useCallback(() => {
+    (window as unknown as { refCalls: number }).refCalls =
+      ((window as unknown as { refCalls?: number }).refCalls ?? 0) + 1;
+  }, []);
 
   return (
     <div className="min-h-screen bg-white p-8 flex flex-col gap-4 items-center justify-center">
@@ -20,6 +27,18 @@ export default function Page() {
       <button data-testid="behind" onClick={() => setBehind((count) => count + 1)}>
         Behind {behind}
       </button>
+
+      {/* A toaster in the app's layout, mounted before any drawer opens, shaped like Sonner's. */}
+      <section aria-label="Notifications">
+        <ol data-sonner-toaster="" className="fixed bottom-4 right-4 flex flex-col gap-2 list-none">
+          <li>
+            <button data-testid="toast" onClick={() => setToastClicks((count) => count + 1)}>
+              Toast {toastClicks}
+            </button>
+          </li>
+        </ol>
+      </section>
+      <Toaster position="top-center" />
 
       {/* A drawer inside a form: its fields shouldn't belong to the form, as with v1's portal. */}
       <form
@@ -86,6 +105,34 @@ export default function Page() {
           >
             <Drawer.Title>Keeps focus</Drawer.Title>
             <Drawer.Close data-testid="focus-close">Close</Drawer.Close>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Callbacks that only observe shouldn't change where focus goes, or how refs attach. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="observe-trigger">Observed</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Overlay forceMount className="fixed inset-0 bg-black/40" />
+          <Drawer.Content
+            data-testid="observe-content"
+            className="bg-white h-[50vh] p-4"
+            onOpenAutoFocus={() => push('openAutoFocus')}
+            ref={countRefCalls}
+          >
+            <Drawer.Title>Observed</Drawer.Title>
+            <input data-testid="observe-input" aria-label="Search" />
+            <button data-testid="observe-rerender" onClick={() => rerender((count) => count + 1)}>
+              Re-render
+            </button>
+            <button
+              data-testid="observe-toast"
+              onClick={() =>
+                toast('Saved', { action: { label: 'Undo', onClick: () => push('undo') }, duration: 60_000 })
+              }
+            >
+              Show a toast
+            </button>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>

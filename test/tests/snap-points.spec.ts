@@ -108,6 +108,15 @@ test.describe('Handle', () => {
     await expect(page.getByRole('button', { name: 'Resize drawer' })).toBeVisible();
   });
 
+  test('keeps its pill look as a button under a CSS reset', async ({ page }) => {
+    // The test app loads Tailwind's preflight, which makes every <button> transparent.
+    const style = await page.getByTestId('handle').evaluate((handle) => {
+      const computed = getComputedStyle(handle);
+      return { background: computed.backgroundColor, height: computed.height, radius: computed.borderRadius };
+    });
+    expect(style).toEqual({ background: 'rgb(226, 226, 228)', height: '5px', radius: '16px' });
+  });
+
   test('cycles through the snap points when pressed, without closing', async ({ page }) => {
     const handle = page.getByTestId('handle');
     await expect(page.getByTestId('active-snap-index')).toHaveText('0');

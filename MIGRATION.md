@@ -17,7 +17,9 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 - **Releasing a drag.** v1 closed past 25% of the height or above a fixed speed. v2 projects where the drawer would coast from its speed, then settles on the nearest stop, the way iOS sheets do. A long slow drag closes once it passes the middle; a quick flick closes from anywhere. Tune it with `physics`.
 - **The spring.** Opening, closing and settling use a spring fitted to iOS sheets instead of a 500ms curve, so an interrupted gesture keeps its momentum.
 - **Inputs.** A press on an input, textarea, select or editable text no longer starts a drag, so text selection works. Use `data-vaul-no-drag` for other areas.
-- **The handle.** Pressing `Drawer.Handle` cycles through the snap points and wraps around instead of closing. With snap points it's a labelled button that also responds to the arrow keys. Without them it's decorative.
+- **The handle.** Pressing `Drawer.Handle` cycles through the snap points and wraps around instead of closing from the last one. With snap points it's a labelled button that also responds to the arrow keys. Without them it's decorative, and pressing it no longer closes the drawer.
+- **The page under snap points.** v1 blocked the page at every snap point and only left the overlay transparent below `fadeFromIndex`. In v2 the page stays usable wherever it's undimmed, like Apple Maps: below the last snap point by default, or below `fadeFromIndex`/`modalAbove`. To block the page at every point, pass `fadeFromIndex={0}`, which dims it at every point too.
+- **Focus on open.** Opening by touch focuses the drawer itself, so the on-screen keyboard stays down. `autoFocus` focuses the first field instead.
 - **Reduced motion.** With `prefers-reduced-motion`, the drawer fades in place instead of sliding.
 
 ## Where it renders
@@ -29,6 +31,8 @@ The drawer shows in the browser's top layer, so it sits above everything without
 Without `Drawer.Portal`, the drawer renders where it is in your tree.
 
 Selects, popovers and menus from other libraries that portal into `<body>` right after a press, key or focus inside a drawer are lifted above it and stay usable, then put back when they close or the drawer does. Anything else added to `<body>` stays under a modal drawer. To opt an element out, give it `data-vaul-no-elevate`.
+
+Toasts go above open drawers too: Sonner's toaster is lifted automatically, even when it mounted long before the drawer. Give any other element that should stay above drawers, like another toast library's container, `data-vaul-elevate`. (`persistentElements` keeps an element usable but doesn't raise it above the drawer.)
 
 With `modal={false}`, `Drawer.Overlay` renders nothing, as in v1, so the page stays usable.
 
@@ -71,4 +75,4 @@ globalThis.ResizeObserver ??= class {
 
 Radix's `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside` and `onInteractOutside` run as the event happens, as before, including when the drawer won't close. `onCloseAutoFocus` with `preventDefault()` leaves focus alone.
 
-Swipes that fought page scroll, drawers jumping when the keyboard opened, broken `position: fixed` layouts, the iOS back gesture closing the page, third-party selects and popovers stuck under the drawer, nested horizontal drawers, `style.css` missing from `exports`, a stray selector in the stylesheet, React 19 warnings, and styles that beat your own (Vaul's defaults now use `:where()`).
+Swipes that fought page scroll, drawers jumping when the keyboard opened, broken `position: fixed` layouts, the iOS back gesture closing the page, third-party selects and popovers stuck under the drawer, nested horizontal drawers, `style.css` missing from `exports`, a stray selector in the stylesheet, React 19 warnings, and styles that beat your own (Vaul's defaults now use `:where()`, apart from the handle's, which keep v1's specificity so CSS resets for `<button>` don't hide it).

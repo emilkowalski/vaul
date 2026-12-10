@@ -157,12 +157,73 @@ test.describe('Elevating other layers', () => {
   });
 });
 
+test.describe('Observing callbacks', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/compat');
+  });
+
+  test('an onOpenAutoFocus that only observes does not focus the first field', async ({ page }) => {
+    await openDrawer(page, 'observe-trigger', 'observe-content');
+    await expect.poll(() => log(page)).toEqual(['openAutoFocus']);
+    // Focus goes to the drawer, not the input, so a touch open doesn't pop up the keyboard.
+    await expect(page.getByTestId('observe-input')).not.toBeFocused();
+    await expect(page.getByTestId('observe-content')).toBeFocused();
+  });
+
+  test("re-rendering doesn't reattach the content's callback ref", async ({ page }) => {
+    await openDrawer(page, 'observe-trigger', 'observe-content');
+    const calls = () => page.evaluate(() => (window as unknown as { refCalls: number }).refCalls);
+    const before = await calls();
+    for (let index = 0; index < 3; index++) await page.getByTestId('observe-rerender').click();
+    expect(await calls()).toBe(before);
+  });
+});
+
+test.describe('Toasts', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/compat');
+  });
+
+  test('a toaster mounted before the drawer opened shows and works above it', async ({ page }) => {
+    await openDrawer(page, 'observe-trigger', 'observe-content');
+    const toast = page.getByTestId('toast');
+    const box = (await toast.boundingBox())!;
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.getAttribute('data-testid'),
+      [box.x + box.width / 2, box.y + box.height / 2],
+    );
+    expect(hit).toBe('toast');
+    await toast.click();
+    await expect(toast).toHaveText('Toast 1');
+    await expect(page.getByTestId('observe-content')).toBeVisible();
+  });
+
+  test('a Sonner toast shown from inside the drawer goes above it and its action works', async ({ page }) => {
+    await openDrawer(page, 'observe-trigger', 'observe-content');
+    await page.getByTestId('observe-toast').click();
+    const toaster = page.locator('ol[data-sonner-toaster]', { hasText: 'Saved' });
+    await expect(toaster).toHaveAttribute('data-vaul-elevated', '');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => log(page)).toContain('undo');
+    await expect(page.getByTestId('observe-content')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('observe-content')).toBeHidden();
+    // Undo dismissed the toast; nothing stays lifted once the drawer is closed.
+    await expect(page.locator('[data-vaul-elevated]')).toHaveCount(0);
+  });
+});
+
 test.describe('Scaled background, v1 contract', () => {
   test("puts the wrapper's own inline styles back after closing", async ({ page }) => {
     await page.goto('/with-scaled-background');
     const wrapper = page.locator('[data-vaul-drawer-wrapper]');
     const read = () =>
-      wrapper.evaluate((el: HTMLElement) => [el.style.transform, el.style.transformOrigin, el.style.overflow, el.style.borderRadius]);
+      wrapper.evaluate((el: HTMLElement) => [
+        el.style.transform,
+        el.style.transformOrigin,
+        el.style.overflow,
+        el.style.borderRadius,
+      ]);
     await wrapper.evaluate((el: HTMLElement) => {
       el.style.transform = 'translateX(1px)';
       el.style.transformOrigin = '10px 20px';

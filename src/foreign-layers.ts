@@ -12,6 +12,10 @@ import { bindPersistentLayer } from '@ui-sdk/core';
  * layer, which keeps it usable, keeps presses in it from dismissing the drawer, and raises it
  * above popups that open after it. Anything else added to `<body>` stays under the modal drawer.
  *
+ * Some layers belong above every drawer no matter when they mounted, like a toaster in the app's
+ * layout. Sonner's toaster and anything marked `data-vaul-elevate` are lifted the same way for as
+ * long as a drawer is open.
+ *
  * Lifted elements are put back, attributes and all, when they leave the page or when the last
  * drawer closes.
  */
@@ -21,6 +25,8 @@ const ELEVATED = 'data-vaul-elevated';
 /** How long after an interaction inside a drawer a new body element still counts as its popup. */
 const OWNERSHIP_WINDOW = 1000;
 const INTERACTIONS = ['pointerdown', 'keydown', 'focusin'] as const;
+/** Layers that always go above drawers. */
+const ALWAYS_ABOVE = '[data-vaul-elevate], [data-sonner-toaster]';
 
 let openDrawers = 0;
 let observer: MutationObserver | null = null;
@@ -74,18 +80,29 @@ function release(el: HTMLElement) {
   el.removeAttribute(ELEVATED);
 }
 
+function elevateAlwaysAbove(root: ParentNode) {
+  if (root instanceof HTMLElement && root.matches(ALWAYS_ABOVE)) elevate(root);
+  root.querySelectorAll<HTMLElement>(ALWAYS_ABOVE).forEach(elevate);
+}
+
 function onMutations(records: MutationRecord[]) {
   for (const record of records) {
-    record.removedNodes.forEach((node) => node instanceof HTMLElement && release(node));
-    if (openDrawers > 0) {
-      record.addedNodes.forEach((node) => shouldElevate(node) && elevate(node));
+    if (record.removedNodes.length) {
+      Array.from(releases.keys()).forEach((el) => !el.isConnected && release(el));
     }
+    if (openDrawers === 0) continue;
+    record.addedNodes.forEach((node) => {
+      if (record.target === document.body && shouldElevate(node)) elevate(node);
+      else if (node instanceof HTMLElement) elevateAlwaysAbove(node);
+    });
   }
 }
 
 function start() {
   observer = new MutationObserver(onMutations);
-  observer.observe(document.body, { childList: true });
+  // The whole subtree, for toasters that render their list only once a toast shows up.
+  observer.observe(document.body, { childList: true, subtree: true });
+  elevateAlwaysAbove(document.body);
   INTERACTIONS.forEach((type) => window.addEventListener(type, onInteraction, { capture: true, passive: true }));
 }
 
