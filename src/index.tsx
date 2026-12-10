@@ -731,6 +731,23 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) adoptDrawerStyles(root);
   }, [contentElement]);
 
+  useIsomorphicLayoutEffect(() => {
+    // Framed before insets are measured, so a percentage inset resolves against the container.
+    // A shadow root's box is its host's.
+    const box = typeof ShadowRoot !== 'undefined' && container instanceof ShadowRoot ? container.host : container;
+    if (!(box instanceof HTMLElement) || !contentElement) return;
+    const framesContent = wantsContainerBox(contentElement);
+    return frameToContainer(box, () => {
+      const overlay = overlayRef.current;
+      return [
+        framesContent
+          ? contentElement.closest<HTMLElement>('[data-slot="drawer-viewport"]') ?? contentElement.parentElement
+          : null,
+        overlay && (overlay.hasAttribute('data-vaul-framed') || wantsContainerBox(overlay)) ? overlay : null,
+      ];
+    });
+  }, [container, contentElement, overlayRef]);
+
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
@@ -754,22 +771,6 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     // Measured again on each open, for offsets that changed while it was closed.
   }, [contentElement, direction, open]);
 
-  useIsomorphicLayoutEffect(() => {
-    // A shadow root's box is its host's.
-    const box = typeof ShadowRoot !== 'undefined' && container instanceof ShadowRoot ? container.host : container;
-    if (!(box instanceof HTMLElement) || !contentElement) return;
-    const framesContent = wantsContainerBox(contentElement);
-    return frameToContainer(box, () => {
-      const overlay = overlayRef.current;
-      return [
-        framesContent
-          ? contentElement.closest<HTMLElement>('[data-slot="drawer-viewport"]') ?? contentElement.parentElement
-          : null,
-        overlay && (overlay.hasAttribute('data-vaul-framed') || wantsContainerBox(overlay)) ? overlay : null,
-      ];
-    });
-  }, [container, contentElement, overlayRef]);
-
   const resolvedInitialFocus =
     initialFocus ??
     (onOpenAutoFocus
@@ -781,7 +782,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
           if (event.defaultPrevented) {
             // The handler may have focused something itself; keep that. A page element only when the
             // page stays usable, since a modal drawer's page is about to go inert.
-            const active = document.activeElement;
+            const active = deepActiveElement();
             const kept =
               active instanceof HTMLElement &&
               active !== document.body &&
@@ -803,10 +804,13 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   const wasOpen = React.useRef(false);
   // What had focus before opening, for drawers opened without a `Drawer.Trigger`.
   const focusedBefore = React.useRef<HTMLElement | null>(null);
+  // The last content element, for a handler run after it was removed.
+  const lastContent = React.useRef<HTMLElement | null>(null);
+  if (contentElement) lastContent.current = contentElement;
   useIsomorphicLayoutEffect(() => {
     const closing = wasOpen.current && !open;
     if (open && !wasOpen.current) {
-      const active = document.activeElement;
+      const active = deepActiveElement();
       focusedBefore.current =
         active instanceof HTMLElement && active !== document.body && !contentRef.current?.contains(active)
           ? active
@@ -815,18 +819,10 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     wasOpen.current = open;
     const content = contentRef.current;
     if (!closing || !closeAutoFocus.current || finalFocus !== undefined || !content) return;
-    const focusWasInside = () => {
-      const active = document.activeElement;
-      return !active || active === document.body || content.contains(active);
-    };
-    const hadFocus = focusWasInside();
+    const hadFocus = focusIsWithin(content);
     const timer = setTimeout(() => {
       const event = dispatchOn(content, 'vaul.closeAutoFocus', closeAutoFocus.current);
-      if (event.defaultPrevented || !hadFocus || !focusWasInside()) return;
-      // The trigger, as UI SDK would, or else what had focus before the drawer opened.
-      const trigger = content.id ? document.querySelector<HTMLElement>(`[aria-controls="${content.id}"]`) : null;
-      const target = trigger ?? (focusedBefore.current?.isConnected ? focusedBefore.current : null);
-      target?.focus({ preventScroll: true });
+      if (!event.defaultPrevented && hadFocus && focusIsWithin(content)) returnFocus(content, focusedBefore.current);
     });
     return () => clearTimeout(timer);
   }, [open]);
@@ -842,7 +838,9 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       queueMicrotask(() => {
         if (mounted.current || !wasOpen.current) return;
         if (!closeAutoFocus.current || finalFocusRef.current !== undefined) return;
-        dispatchOn(contentRef.current, 'vaul.closeAutoFocus', closeAutoFocus.current);
+        const content = lastContent.current;
+        const event = dispatchOn(content, 'vaul.closeAutoFocus', closeAutoFocus.current);
+        if (!event.defaultPrevented && content && focusIsWithin(content)) returnFocus(content, focusedBefore.current);
       });
     };
   }, []);
@@ -892,6 +890,31 @@ function dispatchOn(target: HTMLElement | null, type: string, handler: ((event: 
   target.dispatchEvent(event);
   target.removeEventListener(type, handler);
   return event;
+}
+
+/** The focused element, looking inside shadow roots. */
+function deepActiveElement() {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}
+
+/** Whether focus is in the drawer, or was lost with it. */
+function focusIsWithin(content: HTMLElement) {
+  const active = deepActiveElement();
+  return !active || active === document.body || content.contains(active);
+}
+
+/** Focus the trigger, as UI SDK would, or else what had focus before the drawer opened. */
+function returnFocus(content: HTMLElement, before: HTMLElement | null) {
+  const selector = content.id ? `[aria-controls="${CSS.escape(content.id)}"]` : null;
+  const root = content.getRootNode();
+  const trigger = selector
+    ? document.querySelector<HTMLElement>(selector) ??
+      (root instanceof ShadowRoot ? root.querySelector<HTMLElement>(selector) : null)
+    : null;
+  const target = trigger ?? (before?.isConnected ? before : null);
+  target?.focus({ preventScroll: true });
 }
 
 /** The first element in the drawer that can take focus, skipping hidden ones. */

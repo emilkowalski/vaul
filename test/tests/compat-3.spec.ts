@@ -152,8 +152,68 @@ test('a percentage bottom inset is a share of the screen height', async ({ page 
   expect(Math.abs(height - (box.y + box.height) - height * 0.1)).toBeLessThan(1.5);
 });
 
+test('a percentage bottom inset inside a container is a share of the container', async ({ page }) => {
+  await page.getByTestId('percent-box').scrollIntoViewIfNeeded();
+  await openDrawer(page, 'percent-box-trigger', 'percent-box-content');
+  const content = page.getByTestId('percent-box-content');
+  await waitForRest(content);
+  const frame = (await page.getByTestId('percent-box').boundingBox())!;
+  const box = (await content.boundingBox())!;
+  expect(Math.abs(frame.y + frame.height - (box.y + box.height) - 40)).toBeLessThan(1.5);
+});
+
 test('autoFocus skips fields in a disabled fieldset, and onOpenAutoFocus targets the content', async ({ page }) => {
   await openDrawer(page, 'fieldset-trigger', 'fieldset-content');
   await expect(page.getByTestId('fieldset-enabled')).toBeFocused();
   await expect.poll(() => log(page)).toEqual(['openAutoFocus:fieldset-content']);
+});
+
+test("styles written against the content's id keep its offsets", async ({ page }) => {
+  await openDrawer(page, 'id-trigger', 'id-content');
+  const content = page.getByTestId('id-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(Math.round(viewport.height - (box.y + box.height))).toBe(40);
+  expect(Math.round(viewport.width - (box.x + box.width))).toBe(40);
+});
+
+test('a percentage inside calc() is a share of the screen height', async ({ page }) => {
+  await openDrawer(page, 'calc-trigger', 'calc-content');
+  const content = page.getByTestId('calc-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const height = page.viewportSize()!.height;
+  expect(Math.abs(height - (box.y + box.height) - (height * 0.1 + 24))).toBeLessThan(1.5);
+});
+
+test('removing open content runs onCloseAutoFocus on it and returns focus to the trigger', async ({ page }) => {
+  await page.getByTestId('content-off-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('content-off-content')).toBeVisible();
+  await page.getByTestId('content-off-now').click();
+  await expect.poll(() => log(page)).toEqual(['contentOff:content-off-content']);
+  await expect(page.getByTestId('content-off-trigger')).toBeFocused();
+});
+
+test('a quote in the content id does not break focus return', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.getByTestId('quote-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('quote-content')).toBeVisible();
+  await page.getByTestId('quote-close').click();
+  await expect.poll(() => log(page)).toEqual(['quote:close']);
+  await expect(page.getByTestId('quote-trigger')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('in a shadow root, onOpenAutoFocus keeps its pick and closing returns focus', async ({ page }) => {
+  await page.getByTestId('focus-shadow-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('focus-shadow-content')).toBeVisible();
+  await expect(page.getByTestId('focus-shadow-pick')).toBeFocused();
+  await page.getByTestId('focus-shadow-close').click();
+  await expect.poll(() => log(page)).toEqual(['focusShadow:close']);
+  await expect(page.getByTestId('focus-shadow-trigger')).toBeFocused();
 });

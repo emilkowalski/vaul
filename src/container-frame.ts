@@ -82,8 +82,8 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   // Without a layout box, computed insets keep `auto` instead of resolving to pixels. A hidden
   // shallow copy is measured, with the same classes and inline style in the same place, because
   // hiding the drawer itself would restart every CSS animation inside it.
+  // It keeps the id, for styles written against it; it's gone before anything else can see it.
   const copy = el.cloneNode(false) as HTMLElement;
-  copy.removeAttribute('id');
   copy.setAttribute('data-vaul-measuring', 'insets');
   copy.setAttribute('aria-hidden', 'true');
   el.after(copy);
@@ -91,13 +91,15 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   const placed = style.position === 'fixed' || style.position === 'absolute';
   const insets = { top: style.top, right: style.right, bottom: style.bottom, left: style.left };
   // Vertical percentages resolve against the height, but vertical margins against the width, so
-  // those become pixels: of the screen for `fixed`, of the container's box for `absolute`.
-  const height =
-    style.position === 'fixed'
-      ? (el.ownerDocument.defaultView ?? window).innerHeight
-      : el.parentElement?.clientHeight ?? 0;
+  // those become pixels: a probe with the inset as its height, in the same containing block.
   for (const key of ['top', 'bottom'] as const) {
-    if (insets[key].endsWith('%')) insets[key] = `${(parseFloat(insets[key]) / 100) * height}px`;
+    if (!placed || !insets[key].includes('%')) continue;
+    const probe = el.ownerDocument.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = `position:${style.position};top:0;left:0;width:0;height:${insets[key]};visibility:hidden;pointer-events:none`;
+    copy.after(probe);
+    insets[key] = getComputedStyle(probe).height;
+    probe.remove();
   }
   copy.remove();
   if (!placed) return null;

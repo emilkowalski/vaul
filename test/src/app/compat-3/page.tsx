@@ -14,13 +14,18 @@ export default function Page() {
   const [mounted, setMounted] = useState(true);
   const [shadow, setShadow] = useState<ShadowRoot | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [percentBox, setPercentBox] = useState<HTMLDivElement | null>(null);
 
   const [snap, setSnap] = useState<string | number | null>('200');
   const [mountOpen, setMountOpen] = useState(false);
+  const [contentShown, setContentShown] = useState(true);
+  const [focusShadow, setFocusShadow] = useState<ShadowRoot | null>(null);
 
   useEffect(() => {
     const host = document.getElementById('shadow-host')!;
     setShadow(host.shadowRoot ?? host.attachShadow({ mode: 'open' }));
+    const focusHost = document.getElementById('focus-shadow-host')!;
+    setFocusShadow(focusHost.shadowRoot ?? focusHost.attachShadow({ mode: 'open' }));
     // A web component inside a drawer: a no-drag pad and a button in its own shadow root.
     if (!customElements.get('vaul-test-pad')) {
       customElements.define(
@@ -162,6 +167,24 @@ export default function Page() {
         </Drawer.Portal>
       </Drawer.Root>
 
+      {/* A percentage inset inside a container is a share of the container. */}
+      <div
+        ref={setPercentBox}
+        data-testid="percent-box"
+        style={{ position: 'relative', width: 300, height: 400, overflow: 'hidden', outline: '1px solid #ccc' }}
+      />
+      <Drawer.Root container={percentBox}>
+        <Drawer.Trigger data-testid="percent-box-trigger">Percent inset in a container</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="percent-box-content"
+            style={{ position: 'absolute', bottom: '10%', left: 0, right: 0, height: 80, background: 'white' }}
+          >
+            <Drawer.Title>Percent in a box</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
       {/* autoFocus skips fields in a disabled fieldset; onOpenAutoFocus targets the content. */}
       <Drawer.Root autoFocus>
         <Drawer.Trigger data-testid="fieldset-trigger">Fieldset</Drawer.Trigger>
@@ -266,6 +289,94 @@ export default function Page() {
             <Drawer.Handle data-testid="shadow-handle" />
             <Drawer.Title>Shadow</Drawer.Title>
             <button data-testid="shadow-button">Inside</button>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Styles written against the content's id still place it. */}
+      <style>{`#id-float { position: fixed; bottom: 40px; right: 40px; width: 240px; height: 120px; background: white; }`}</style>
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="id-trigger">Id styles</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content id="id-float" data-testid="id-content">
+            <Drawer.Title>Id styles</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* A percentage inside calc(). */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="calc-trigger">Calc inset</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="calc-content"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(10% + 24px)',
+              left: 0,
+              right: 0,
+              height: 80,
+              background: 'white',
+            }}
+          >
+            <Drawer.Title>Calc</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Only the content is removed while open; the trigger stays. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="content-off-trigger">Remove content</Drawer.Trigger>
+        <Drawer.Portal>
+          {contentShown ? (
+            <Drawer.Content
+              data-testid="content-off-content"
+              className="bg-white h-[30vh] p-4"
+              onCloseAutoFocus={(event) => push(`contentOff:${name(event.target)}`)}
+            >
+              <Drawer.Title>Remove content</Drawer.Title>
+              <button data-testid="content-off-now" onClick={() => setContentShown(false)}>
+                Remove
+              </button>
+            </Drawer.Content>
+          ) : null}
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* A quote in the content's id. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="quote-trigger">Quoted id</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            id={'sheet"quote'}
+            data-testid="quote-content"
+            className="bg-white h-[30vh] p-4"
+            onCloseAutoFocus={() => push('quote:close')}
+          >
+            <Drawer.Title>Quoted id</Drawer.Title>
+            <Drawer.Close data-testid="quote-close">Close</Drawer.Close>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* In a shadow root, onOpenAutoFocus can pick a control, and closing returns focus. */}
+      <div id="focus-shadow-host" />
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="focus-shadow-trigger">Shadow focus</Drawer.Trigger>
+        <Drawer.Portal container={focusShadow}>
+          <Drawer.Content
+            data-testid="focus-shadow-content"
+            style={{ background: 'white', height: '30vh', padding: 16 }}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              (event.target as HTMLElement).querySelector<HTMLElement>('[data-testid=focus-shadow-pick]')?.focus();
+            }}
+            onCloseAutoFocus={() => push('focusShadow:close')}
+          >
+            <Drawer.Title>Shadow focus</Drawer.Title>
+            <button>First</button>
+            <button data-testid="focus-shadow-pick">Pick</button>
+            <Drawer.Close data-testid="focus-shadow-close">Close</Drawer.Close>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
