@@ -763,13 +763,19 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       });
     };
     window.addEventListener('resize', onResize);
+    // And when a container resizes, for percentages of it.
+    const box = typeof ShadowRoot !== 'undefined' && container instanceof ShadowRoot ? container.host : container;
+    const observer =
+      box instanceof HTMLElement && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    if (box instanceof HTMLElement) observer?.observe(box);
     return () => {
       window.removeEventListener('resize', onResize);
+      observer?.disconnect();
       cancelAnimationFrame(frame);
       restore?.();
     };
     // Measured again on each open, for offsets that changed while it was closed.
-  }, [contentElement, direction, open]);
+  }, [contentElement, direction, open, container]);
 
   const resolvedInitialFocus =
     initialFocus ??
@@ -786,7 +792,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
             const kept =
               active instanceof HTMLElement &&
               active !== document.body &&
-              (contentRef.current?.contains(active) || modal !== true);
+              (containsDeep(contentRef.current, active) || modal !== true);
             return kept ? active : contentRef.current;
           }
           return autoFocus ? firstFocusable(contentRef.current) : contentRef.current;
@@ -812,7 +818,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     if (open && !wasOpen.current) {
       const active = deepActiveElement();
       focusedBefore.current =
-        active instanceof HTMLElement && active !== document.body && !contentRef.current?.contains(active)
+        active instanceof HTMLElement && active !== document.body && !containsDeep(contentRef.current, active)
           ? active
           : null;
     }
@@ -899,10 +905,20 @@ function deepActiveElement() {
   return active;
 }
 
+/** Whether `node` is inside `root`, counting what's inside the shadow roots of its elements. */
+function containsDeep(root: Node | null, node: Node | null) {
+  for (let current = node; root && current; ) {
+    if (root.contains(current)) return true;
+    const owner = current.getRootNode();
+    current = owner instanceof ShadowRoot ? owner.host : null;
+  }
+  return false;
+}
+
 /** Whether focus is in the drawer, or was lost with it. */
 function focusIsWithin(content: HTMLElement) {
   const active = deepActiveElement();
-  return !active || active === document.body || content.contains(active);
+  return !active || active === document.body || containsDeep(content, active);
 }
 
 /** Focus the trigger, as UI SDK would, or else what had focus before the drawer opened. */

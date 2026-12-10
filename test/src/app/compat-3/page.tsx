@@ -19,6 +19,7 @@ export default function Page() {
   const [snap, setSnap] = useState<string | number | null>('200');
   const [mountOpen, setMountOpen] = useState(false);
   const [contentShown, setContentShown] = useState(true);
+  const [percentBoxHeight, setPercentBoxHeight] = useState(400);
   const [focusShadow, setFocusShadow] = useState<ShadowRoot | null>(null);
 
   useEffect(() => {
@@ -116,6 +117,13 @@ export default function Page() {
             className="bg-white h-[60vh] p-4"
             onPointerDownOutside={() => push('component:outside')}
             onFocusOutside={() => push('component:focusOutside')}
+            onOpenAutoFocus={(event) => {
+              // Picks the button inside the web component's shadow root.
+              event.preventDefault();
+              const pad = (event.target as HTMLElement).querySelector('vaul-test-pad');
+              pad?.shadowRoot?.querySelector<HTMLElement>('[data-testid=pad-button]')?.focus();
+            }}
+            onCloseAutoFocus={() => push('component:close')}
           >
             <Drawer.Title>Web component</Drawer.Title>
             {/* @ts-expect-error A custom element. */}
@@ -171,7 +179,13 @@ export default function Page() {
       <div
         ref={setPercentBox}
         data-testid="percent-box"
-        style={{ position: 'relative', width: 300, height: 400, overflow: 'hidden', outline: '1px solid #ccc' }}
+        style={{
+          position: 'relative',
+          width: 300,
+          height: percentBoxHeight,
+          overflow: 'hidden',
+          outline: '1px solid #ccc',
+        }}
       />
       <Drawer.Root container={percentBox}>
         <Drawer.Trigger data-testid="percent-box-trigger">Percent inset in a container</Drawer.Trigger>
@@ -181,6 +195,9 @@ export default function Page() {
             style={{ position: 'absolute', bottom: '10%', left: 0, right: 0, height: 80, background: 'white' }}
           >
             <Drawer.Title>Percent in a box</Drawer.Title>
+            <button data-testid="percent-box-shrink" onClick={() => setPercentBoxHeight(250)}>
+              Shrink
+            </button>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
@@ -377,6 +394,41 @@ export default function Page() {
             <button>First</button>
             <button data-testid="focus-shadow-pick">Pick</button>
             <Drawer.Close data-testid="focus-shadow-close">Close</Drawer.Close>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Centered between its insets with auto margins. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="centered-trigger">Centered</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="centered-content"
+            style={{
+              position: 'fixed',
+              left: 48,
+              right: 48,
+              bottom: 0,
+              width: 240,
+              height: 120,
+              marginInline: 'auto',
+              background: 'white',
+            }}
+          >
+            <Drawer.Title>Centered</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Sized by its top and bottom insets. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="span-trigger">Spans insets</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="span-content"
+            style={{ position: 'fixed', top: 40, bottom: 40, left: 0, right: 0, background: 'white' }}
+          >
+            <Drawer.Title>Spans insets</Drawer.Title>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>

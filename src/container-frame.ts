@@ -70,6 +70,8 @@ const CROSS: Record<Side, [Side, Side]> = {
   right: ['top', 'bottom'],
 };
 
+const OPPOSITE: Record<Side, Side> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+
 /**
  * v1 drawers were placed by their own `position: fixed` and insets, so a floating drawer like
  * `fixed bottom-8 right-8 w-[400px]` sat 32px off the bottom and right edges. Vaul's stylesheet
@@ -90,6 +92,12 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   const style = getComputedStyle(copy);
   const placed = style.position === 'fixed' || style.position === 'absolute';
   const insets = { top: style.top, right: style.right, bottom: style.bottom, left: style.left };
+  const vertical = side === 'top' || side === 'bottom';
+  // Unresolved too, so `auto` still shows: a drawer centered with auto margins, or sized by both insets.
+  const centered = vertical
+    ? style.marginLeft === 'auto' && style.marginRight === 'auto'
+    : style.marginTop === 'auto' && style.marginBottom === 'auto';
+  const sizedByInsets = (vertical ? style.height : style.width) === 'auto';
   // Vertical percentages resolve against the height, but vertical margins against the width, so
   // those become pixels: a probe with the inset as its height, in the same containing block.
   for (const key of ['top', 'bottom'] as const) {
@@ -108,19 +116,25 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   const offset = (key: Side) => insets[key] !== 'auto' && insets[key] !== '0px';
   const margins: Partial<Record<Side, string>> = {};
   if (offset(side)) margins[side] = insets[side];
+  // With both ends set and no size of its own, the drawer spans between them, as in v1.
+  const opposite = OPPOSITE[side];
+  const spans = sizedByInsets && insets[opposite] !== 'auto';
+  if (spans) margins[opposite] = insets[opposite];
   const [start, end] = CROSS[side];
   // Across, an offset or a single anchored side (like `right-0` on a narrow drawer) places it.
-  if (offset(start) || offset(end) || (insets[start] === 'auto') !== (insets[end] === 'auto')) {
+  // Auto margins on both sides keep centering it instead.
+  if (!centered && (offset(start) || offset(end) || (insets[start] === 'auto') !== (insets[end] === 'auto'))) {
     // `auto` on the other side pushes the drawer against the offset one, as the inset did.
     margins[start] = insets[start];
     margins[end] = insets[end];
   }
 
-  const before = Object.keys(margins).map((key) => {
-    const property = `margin-${key}`;
-    return [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const;
-  });
-  for (const [key, value] of Object.entries(margins)) el.style.setProperty(`margin-${key}`, value!);
+  const properties: Array<[string, string]> = Object.entries(margins).map(([key, value]) => [`margin-${key}`, value!]);
+  if (spans) properties.push(['flex-grow', '1']);
+  const before = properties.map(
+    ([property]) => [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const,
+  );
+  for (const [property, value] of properties) el.style.setProperty(property, value);
   return () => before.forEach(([property, value, priority]) => el.style.setProperty(property, value, priority));
 }
 

@@ -18,6 +18,7 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 - **The spring.** Opening, closing and settling use a spring fitted to iOS sheets instead of a 500ms curve, so an interrupted gesture keeps its momentum.
 - **Inputs.** A press on an input, textarea, select or editable text no longer starts a drag, so text selection works. Use `data-vaul-no-drag` for other areas.
 - **The handle.** Pressing `Drawer.Handle` cycles through the snap points and wraps around instead of closing from the last one. With snap points it's a labelled button that also responds to the arrow keys. Without them it's decorative, and pressing it no longer closes the drawer.
+- **`Drawer.Close` with `dismissible={false}`.** It closes the drawer now. `dismissible={false}` stops drags, outside presses and Escape, not your own close button; in v1 the drawer had to be controlled to close at all. To keep it open, don't render a `Drawer.Close`.
 - **The page under snap points.** v1 blocked the page at every snap point and only left the overlay transparent below `fadeFromIndex`. In v2 the page stays usable wherever it's undimmed, like Apple Maps: below the last snap point by default, or below `fadeFromIndex`/`modalAbove`. To block the page at every point, pass `fadeFromIndex={0}`, which dims it at every point too.
 - **Focus on open.** Opening by touch focuses the drawer itself, so the on-screen keyboard stays down. `autoFocus` focuses the first field instead.
 - **Reduced motion.** With `prefers-reduced-motion`, the drawer fades in place instead of sliding.

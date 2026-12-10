@@ -121,6 +121,16 @@ test.describe('A web component inside the drawer', () => {
     await page.waitForTimeout(200);
     expect(await log(page)).toEqual([]);
   });
+
+  test('focus inside it counts as inside the drawer, on open and on close', async ({ page }) => {
+    await page.getByTestId('component-trigger').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('component-content')).toBeVisible();
+    await expect(page.getByTestId('pad-button')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => log(page)).toEqual(['component:close']);
+    await expect(page.getByTestId('component-trigger')).toBeFocused();
+  });
 });
 
 test('a drawer mounted open calls onCloseAutoFocus once, on close', async ({ page }) => {
@@ -216,4 +226,38 @@ test('in a shadow root, onOpenAutoFocus keeps its pick and closing returns focus
   await page.getByTestId('focus-shadow-close').click();
   await expect.poll(() => log(page)).toEqual(['focusShadow:close']);
   await expect(page.getByTestId('focus-shadow-trigger')).toBeFocused();
+});
+
+test('a drawer centered with auto margins stays centered between its insets', async ({ page }) => {
+  await openDrawer(page, 'centered-trigger', 'centered-content');
+  const content = page.getByTestId('centered-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  expect(Math.abs(box.x - (width - box.width) / 2)).toBeLessThan(1.5);
+});
+
+test('a drawer with top and bottom insets and no height spans between them', async ({ page }) => {
+  await openDrawer(page, 'span-trigger', 'span-content');
+  const content = page.getByTestId('span-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const height = page.viewportSize()!.height;
+  expect(Math.round(box.y)).toBe(40);
+  expect(Math.round(height - (box.y + box.height))).toBe(40);
+});
+
+test('a percentage inset follows its container as it resizes', async ({ page }) => {
+  await page.getByTestId('percent-box').scrollIntoViewIfNeeded();
+  await openDrawer(page, 'percent-box-trigger', 'percent-box-content');
+  const content = page.getByTestId('percent-box-content');
+  await waitForRest(content);
+  await page.getByTestId('percent-box-shrink').click();
+  await expect
+    .poll(async () => {
+      const frame = (await page.getByTestId('percent-box').boundingBox())!;
+      const box = (await content.boundingBox())!;
+      return Math.round(frame.y + frame.height - (box.y + box.height));
+    })
+    .toBe(25);
 });
