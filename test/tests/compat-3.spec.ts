@@ -123,6 +123,8 @@ test.describe('A web component inside the drawer', () => {
   });
 
   test('focus inside it counts as inside the drawer, on open and on close', async ({ page }) => {
+    // The element is defined once the page hydrates.
+    await page.waitForFunction(() => !!customElements.get('vaul-test-pad'));
     await page.getByTestId('component-trigger').focus();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('component-content')).toBeVisible();
@@ -311,4 +313,28 @@ test('a drawer with m-auto stays against its edge, centered across', async ({ pa
   const viewport = page.viewportSize()!;
   expect(Math.round(viewport.height - (box.y + box.height))).toBe(0);
   expect(Math.abs(box.x - (viewport.width - box.width) / 2)).toBeLessThan(1.5);
+});
+
+test('a drawer focused on open from the keyboard draws no focus ring around itself', async ({ page }) => {
+  await page.getByTestId('no-autofocus-trigger').focus();
+  await page.keyboard.press('Enter');
+  const content = page.getByTestId('no-autofocus-content');
+  await expect(content).toBeFocused();
+  expect(await content.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+});
+
+test('a non-modal drawer leaves focus where it was', async ({ page }) => {
+  await page.getByTestId('nonmodal-keep-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('nonmodal-keep-content')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('nonmodal-keep-trigger')).toBeFocused();
+});
+
+test("a field with React's autoFocus keeps focus as the drawer opens", async ({ page }) => {
+  await page.getByTestId('react-autofocus-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('react-autofocus-content')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('react-autofocus-input')).toBeFocused();
 });

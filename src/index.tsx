@@ -799,8 +799,15 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
         }
       : autoFocus
       ? () => firstFocusable(contentRef.current)
-      : // As in v1, the drawer itself, from a mouse and keyboard too, not its first field.
-        () => contentRef.current);
+      : // v1 left focus where it was. A modal drawer makes the page inert, so the closest is the
+        // drawer itself, not its first field; a non-modal one keeps v1's behavior.
+        () => {
+          // A field React's own `autoFocus` already focused keeps it.
+          const active = deepActiveElement();
+          const focused = active instanceof HTMLElement && active !== document.body;
+          const keep = focused && (containsDeep(contentRef.current, active) || modal === false);
+          return keep ? active : contentRef.current;
+        });
 
   // Radix's `onCloseAutoFocus` runs once the drawer has closed and the page is usable again, so
   // the handler can focus something on the page; `preventDefault()` leaves focus where it is. UI

@@ -508,6 +508,28 @@ export default function Page() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+
+      {/* Non-modal, with no focus handlers: focus stays where it was, as in v1. */}
+      <Drawer.Root modal={false}>
+        <Drawer.Trigger data-testid="nonmodal-keep-trigger">Non-modal keeps focus</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="nonmodal-keep-content" className="bg-white h-[30vh] p-4">
+            <Drawer.Title>Non-modal</Drawer.Title>
+            <input data-testid="nonmodal-keep-input" />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* React's own autoFocus on a field, without Root's autoFocus. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="react-autofocus-trigger">React autoFocus</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="react-autofocus-content" className="bg-white h-[30vh] p-4">
+            <Drawer.Title>React autoFocus</Drawer.Title>
+            <input data-testid="react-autofocus-input" autoFocus />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }

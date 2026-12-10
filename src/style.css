@@ -2,7 +2,8 @@
  * Vaul's look on top of UI SDK's drawer. UI SDK positions the drawer and moves it with the
  * `translate` property, and sets the overlay's opacity, so these rules leave both alone.
  * Visual defaults are wrapped in :where() so your own styles win. The exceptions are the rules
- * that hand the drawer's position to UI SDK, and the handle's, which keep v1's specificity.
+ * that hand the drawer's position to UI SDK, the handle's, which keep v1's specificity, and the
+ * drawer's focus ring reset.
  */
 
 /*
@@ -17,6 +18,15 @@
 }
 [data-vaul-drawer][data-vaul-measuring='insets'] {
   display: none !important;
+}
+
+/*
+ * Opening focuses the drawer itself, for screen readers; it isn't a control, so no ring. One
+ * pseudo-class of specificity, to beat resets like Tailwind's `:-moz-focusring`, while any focus
+ * utility on the drawer still wins.
+ */
+:where([data-vaul-drawer]):focus {
+  outline: none;
 }
 
 :where([data-vaul-drawer]) {
