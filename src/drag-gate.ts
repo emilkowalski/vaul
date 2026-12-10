@@ -1,3 +1,5 @@
+import { originalTarget } from './events';
+
 /**
  * UI SDK decides whether a press can drag the drawer from `closest('[data-drawer-no-drag]')`
  * on the pressed element, when the press starts, in its own document-level listeners. Window
@@ -45,7 +47,7 @@ function scheduleRestore() {
 }
 
 function onStart(event: Event) {
-  const target = event.target;
+  const target = originalTarget(event);
   if (!(target instanceof Element)) return;
 
   const content = target.closest('[data-vaul-drawer]');

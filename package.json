@@ -61,8 +61,14 @@
     "vitest": "3.2.4"
   },
   "peerDependencies": {
+    "@types/react": ">=19.2.10",
     "react": ">=19",
     "react-dom": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
   },
   "packageManager": "pnpm@8.8.0",
   "dependencies": {

@@ -11,8 +11,9 @@
  * them out of that viewport, so those are neutralized here.
  */
 [data-vaul-drawer][data-vaul-drawer]:not([data-vaul-measuring]) {
-  position: relative;
-  inset: auto;
+  position: relative !important;
+  /* Important so inline insets don't apply on top of the margins they're carried over as. */
+  inset: auto !important;
 }
 [data-vaul-drawer][data-vaul-measuring='insets'] {
   display: none !important;

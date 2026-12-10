@@ -96,7 +96,8 @@ export function keepInsets(el: HTMLElement, side: Side) {
   const margins: Partial<Record<Side, string>> = {};
   if (offset(side)) margins[side] = insets[side];
   const [start, end] = CROSS[side];
-  if (offset(start) || offset(end)) {
+  // Across, an offset or a single anchored side (like `right-0` on a narrow drawer) places it.
+  if (offset(start) || offset(end) || (insets[start] === 'auto') !== (insets[end] === 'auto')) {
     // `auto` on the other side pushes the drawer against the offset one, as the inset did.
     margins[start] = insets[start];
     margins[end] = insets[end];

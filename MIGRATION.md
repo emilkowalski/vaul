@@ -4,7 +4,7 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 
 ## Requirements
 
-- React 19 or later.
+- React 19 or later, and `@types/react` 19.2.10 or later if you use TypeScript (UI SDK's types need it; older ones fail with TS2786 on the drawer's parts).
 - An ESM-aware toolchain. Vaul 2 ships ES modules only, because UI SDK does. Next.js, Vite, Remix and other bundlers handle this already. Node can `require()` it from 20.19 and 22.12 on. Jest needs Vaul and `@ui-sdk/*` in `transformIgnorePatterns`' exceptions, or a switch to Vitest.
 - The styles load with the JavaScript. If you bundle CSS yourself, import `vaul/style.css`.
 
@@ -26,7 +26,7 @@ Vaul 2 keeps Vaul's API and look and runs on [UI SDK's Drawer](https://ui-sdk.de
 
 The drawer shows in the browser's top layer, so it sits above everything without a z-index. `Drawer.Portal` still renders it at the end of `<body>`, as in v1, so a drawer inside a `<form>` isn't part of that form, and its `forceMount` keeps the content mounted while closed.
 
-`container` renders the drawer into that element or shadow root; a `container` on `Drawer.Portal` wins over the one on `Drawer.Root`. As in v1, where it shows follows its CSS: an overlay or drawer styled `position: absolute` stays inside the container's box and is clipped to its corners; one styled `fixed` covers the screen.
+`container` renders the drawer into that element or shadow root (in a shadow root, touch dragging doesn't work yet, because of a UI SDK bug; mouse and pen do); a `container` on `Drawer.Portal` wins over the one on `Drawer.Root`. As in v1, where it shows follows its CSS: an overlay or drawer styled `position: absolute` stays inside the container's box and is clipped to its corners; one styled `fixed` covers the screen.
 
 A drawer's own insets still place it, so a floating drawer like `fixed bottom-8 right-8 w-[400px]` keeps its gap from the edges. Vaul reads them once the drawer mounts and turns them into margins, because UI SDK positions the drawer itself.
 
@@ -40,20 +40,20 @@ With `modal={false}`, `Drawer.Overlay` renders nothing, as in v1, so the page st
 
 ## New props
 
-| Prop                  | What it does                                                                                                                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `driver`              | `"pointer"` (default) follows touch, mouse and pen. `"scroll-snap"` uses native scrolling for bottom drawers. `"auto"` picks scroll snap for bottom drawers on touch screens when the page is modal at every snap point. |
-| `physics`             | Tunes the spring, fling projection and rubber band. Starts from `sheetPhysics.ios`.                                                                                                                                      |
-| `modalAbove`          | The snap point at and below which the page stays usable. `fadeFromIndex` still works and maps onto this.                                                                                                                 |
-| `modal="trap-focus"`  | Traps focus but leaves the page usable.                                                                                                                                                                                  |
-| `onSnapPointChange`   | Runs with the new snap point and why it moved.                                                                                                                                                                           |
-| `onDismissAttempt`    | Runs when `dismissible={false}` refused a close.                                                                                                                                                                         |
-| `controller`          | Opens, closes and moves the drawer from anywhere. Create one with `createDrawerController()`.                                                                                                                            |
-| `closeOnOutsidePress` | Whether a press outside closes it.                                                                                                                                                                                       |
-| `themeColor`          | Dims `<meta name="theme-color">` with the overlay, so Safari's toolbars darken too.                                                                                                                                      |
-| `preventEdgeSwipe`    | Keeps presses near the edges from starting iOS Safari's back gesture.                                                                                                                                                    |
-| `persistentElements`  | Elements that stay usable while the page is inert.                                                                                                                                                                       |
-| `expandOnScroll`      | Whether dragging scrollable content toward a larger snap point moves the drawer first.                                                                                                                                   |
+| Prop                  | What it does                                                                                                                                                                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `driver`              | `"pointer"` (default) follows touch, mouse and pen. `"scroll-snap"` uses native scrolling for bottom drawers. `"auto"` picks scroll snap for bottom drawers on touch screens when the page is modal at every snap point, `expandOnScroll` isn't `false` and `handleOnly` isn't set. |
+| `physics`             | Tunes the spring, fling projection and rubber band. Starts from `sheetPhysics.ios`.                                                                                                                                                                                                 |
+| `modalAbove`          | The snap point at and below which the page stays usable. `fadeFromIndex` still works and maps onto this.                                                                                                                                                                            |
+| `modal="trap-focus"`  | Traps focus but leaves the page usable. Leave out `Drawer.Overlay` (or give it `pointer-events: none`), since a full-screen overlay still covers the page.                                                                                                                          |
+| `onSnapPointChange`   | Runs with the new snap point and why it moved.                                                                                                                                                                                                                                      |
+| `onDismissAttempt`    | Runs when `dismissible={false}` refused a close.                                                                                                                                                                                                                                    |
+| `controller`          | Opens, closes and moves the drawer from anywhere. Create one with `createDrawerController()`.                                                                                                                                                                                       |
+| `closeOnOutsidePress` | Whether a press outside closes it.                                                                                                                                                                                                                                                  |
+| `themeColor`          | Dims `<meta name="theme-color">` with the overlay, so Safari's toolbars darken too.                                                                                                                                                                                                 |
+| `preventEdgeSwipe`    | Keeps presses near the edges from starting iOS Safari's back gesture.                                                                                                                                                                                                               |
+| `persistentElements`  | Elements that stay usable while the page is inert.                                                                                                                                                                                                                                  |
+| `expandOnScroll`      | Whether dragging scrollable content toward a larger snap point moves the drawer first.                                                                                                                                                                                              |
 
 `onOpenChange` now receives a second argument with `reason` (`"swipe"`, `"escape-key"`, `"outside-press"`, `"trigger-press"`, …) and `cancel()`.
 
@@ -75,6 +75,6 @@ globalThis.ResizeObserver ??= class {
 
 ## Fixed along the way
 
-Radix's `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside` and `onInteractOutside` run as the event happens, as before, including when the drawer won't close. `onOpenAutoFocus` and `onCloseAutoFocus` run as the drawer opens and once it has closed, and with `preventDefault()` they keep the focus your handler chose, including an element on the page.
+Radix's `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside` and `onInteractOutside` run as the event happens, as before, including when the drawer won't close. `onOpenAutoFocus` runs as the drawer opens, and `onCloseAutoFocus` as it starts closing, once the page is usable again; and with `preventDefault()` they keep the focus your handler chose, including an element on the page.
 
 Swipes that fought page scroll, drawers jumping when the keyboard opened, broken `position: fixed` layouts, the iOS back gesture closing the page, third-party selects and popovers stuck under the drawer, nested horizontal drawers, `style.css` missing from `exports`, a stray selector in the stylesheet, React 19 warnings, and styles that beat your own: Vaul's visual defaults now use `:where()`. The exceptions are the handle's, which keep v1's specificity so CSS resets for `<button>` don't hide it, and the rules that take the drawer's `position` and insets over for UI SDK's layout (see “Where it renders”).

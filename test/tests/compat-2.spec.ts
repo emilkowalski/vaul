@@ -30,7 +30,9 @@ test('focus chosen in onOpenAutoFocus and onCloseAutoFocus is kept', async ({ pa
 });
 
 test('onCloseAutoFocus runs when a controlled drawer closes, not when a close is refused', async ({ page }) => {
-  await page.getByTestId('controlled-open').click();
+  // From the keyboard, so the opener has focus in every browser.
+  await page.getByTestId('controlled-open').focus();
+  await page.keyboard.press('Enter');
   await waitForRest(page.getByTestId('controlled-content'));
   await page.keyboard.press('Escape');
   await expect.poll(() => log(page)).toEqual(['request']);
@@ -39,6 +41,8 @@ test('onCloseAutoFocus runs when a controlled drawer closes, not when a close is
   await page.getByTestId('controlled-close').click();
   await expect(page.getByTestId('controlled-content')).toBeHidden();
   await expect.poll(() => log(page)).toEqual(['request', 'closeAutoFocus']);
+  // No Drawer.Trigger: focus goes back to what opened it.
+  await expect(page.getByTestId('controlled-open')).toBeFocused();
 });
 
 test('a shadow root works as the portal container', async ({ page }) => {

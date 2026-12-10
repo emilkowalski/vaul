@@ -30,6 +30,7 @@ import { ScaledBackground } from './background';
 import { adoptDrawerStyles, frameToContainer, keepInsets, wantsContainerBox } from './container-frame';
 import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
+import { originalTarget } from './events';
 import { retainForeignLayers } from './foreign-layers';
 import type { DrawerDirection, SnapPoint } from './types';
 import {
@@ -57,7 +58,8 @@ type DismissHandlers = {
   onFocusOutside?: (event: FocusOutsideEvent) => void;
   onInteractOutside?: (event: PointerDownOutsideEvent | FocusOutsideEvent) => void;
   prevented: WeakMap<Event, boolean>;
-  /** Runs as a close goes ahead, before UI SDK decides where focus returns. */
+  /** What the callbacks decided for the last outside `pointerdown`, which a press's later events share. */
+  lastPress?: boolean;
 };
 
 export type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent }>;
@@ -357,6 +359,8 @@ export function Root(props: DialogProps) {
     }
   };
 
+  // Like Radix, the portal's own container wins over the root's, and its `null` means `<body>`.
+  const resolvedContainer = portalContainer !== undefined ? portalContainer : container;
   const resolvedModalAbove = modalAbove ?? undimmedSnapPoint(snapPoints, fadeFromIndex);
   // Whether the overlay is dimming the page, for v1's `data-vaul-snap-points-overlay`.
   const currentSnapPoint = activeSnapPoint ?? restingSnapPoint ?? snapPoints?.[0];
@@ -374,8 +378,7 @@ export function Root(props: DialogProps) {
     dismissible,
     modal,
     open,
-    // Like Radix, the portal's own container wins over the root's.
-    container: portalContainer ?? container,
+    container: resolvedContainer,
     overlayRef,
     overlayDimmed,
     dismissHandlers,
@@ -399,7 +402,7 @@ export function Root(props: DialogProps) {
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
       driver={handleOnly ? 'pointer' : driver}
       physics={resolvedPhysics}
-      container={portalContainer ?? container}
+      container={resolvedContainer}
     >
       <RootContext.Provider value>
         <DrawerContext.Provider value={context}>
@@ -437,7 +440,12 @@ function dismissalPrevented(handlers: DismissHandlers, reason: DrawerOpenChangeR
   const known = handlers.prevented.get(event);
   if (known !== undefined) return known;
   if (reason === 'escape-key') return runEscape(handlers, event as KeyboardEvent);
-  if (reason === 'outside-press') return runPointerDownOutside(handlers, event as PointerEvent);
+  if (reason === 'outside-press') {
+    // UI SDK dismisses on the press's `pointerup` or `click`; the callbacks already ran on its
+    // `pointerdown`, as in Radix, so they don't run twice for one press.
+    if (event.type !== 'pointerdown' && handlers.lastPress !== undefined) return handlers.lastPress;
+    return runPointerDownOutside(handlers, event as PointerEvent);
+  }
   return false;
 }
 
@@ -452,15 +460,35 @@ function runEscape(handlers: DismissHandlers, event: KeyboardEvent) {
   return prevented;
 }
 
+/**
+ * Like Radix, dispatches the outside event on what was pressed or focused, so the callbacks see it
+ * as `event.target`, and runs them from a listener for it.
+ */
+function dispatchOutside<E extends CustomEvent>(original: Event, outside: E, run: (event: E) => void) {
+  const target = originalTarget(original);
+  if (target instanceof EventTarget) {
+    const listener = (event: Event) => run(event as E);
+    target.addEventListener(outside.type, listener, { once: true });
+    target.dispatchEvent(outside);
+    target.removeEventListener(outside.type, listener);
+  } else {
+    run(outside);
+  }
+  return outside.defaultPrevented;
+}
+
 function runPointerDownOutside(handlers: DismissHandlers, event: PointerEvent) {
   const outside = new CustomEvent('dismissableLayer.pointerDownOutside', {
     cancelable: true,
     detail: { originalEvent: event },
   });
-  handlers.onPointerDownOutside?.(outside);
-  handlers.onInteractOutside?.(outside);
-  handlers.prevented.set(event, outside.defaultPrevented);
-  return outside.defaultPrevented;
+  const prevented = dispatchOutside(event, outside, (dispatched) => {
+    handlers.onPointerDownOutside?.(dispatched);
+    handlers.onInteractOutside?.(dispatched);
+  });
+  handlers.prevented.set(event, prevented);
+  if (event.type === 'pointerdown') handlers.lastPress = prevented;
+  return prevented;
 }
 
 function runFocusOutside(handlers: DismissHandlers, event: FocusEvent) {
@@ -468,9 +496,11 @@ function runFocusOutside(handlers: DismissHandlers, event: FocusEvent) {
     cancelable: true,
     detail: { originalEvent: event },
   });
-  handlers.onFocusOutside?.(outside);
-  handlers.onInteractOutside?.(outside);
-  handlers.prevented.set(event, outside.defaultPrevented);
+  const prevented = dispatchOutside(event, outside, (dispatched) => {
+    handlers.onFocusOutside?.(dispatched);
+    handlers.onInteractOutside?.(dispatched);
+  });
+  handlers.prevented.set(event, prevented);
 }
 
 /** Open drawer contents, most recently opened last. Only the topmost one handles dismissals. */
@@ -497,15 +527,18 @@ function useDismissCallbacks(content: HTMLElement | null, open: boolean, handler
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !topmost() || handlers.current.prevented.has(event)) return;
-      if (event.target instanceof Element && event.target.closest('[data-vaul-elevated]')) return;
+      const target = originalTarget(event);
+      if (target instanceof Element && target.closest('[data-vaul-elevated]')) return;
       runEscape(handlers.current, event);
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (!topmost() || handlers.current.prevented.has(event) || !isOutside(content, event.target)) return;
+      if (!topmost()) return;
+      handlers.current.lastPress = undefined;
+      if (handlers.current.prevented.has(event) || !isOutside(content, originalTarget(event))) return;
       runPointerDownOutside(handlers.current, event);
     };
     const onFocusIn = (event: FocusEvent) => {
-      if (!topmost() || !isOutside(content, event.target)) return;
+      if (!topmost() || !isOutside(content, originalTarget(event))) return;
       runFocusOutside(handlers.current, event);
     };
 
@@ -574,8 +607,8 @@ export function Portal({ children, container, forceMount }: PortalProps) {
 
   const content = <PortalContext.Provider value={{ forceMount: !!forceMount }}>{children}</PortalContext.Provider>;
   // With a container, UI SDK moves the drawer into it.
-  // `null` means no container, as in Radix: the drawer goes to `<body>`.
-  if (container != null || rootContainer) return content;
+  // `null` means no container, as in Radix: the drawer goes to `<body>`, even with one on the root.
+  if (container != null || (container === undefined && rootContainer)) return content;
   if (!mounted) return null;
   return createPortal(content, document.body);
 }
@@ -654,7 +687,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   },
   ref,
 ) {
-  const { direction, snapPoints, handleOnly, autoFocus, container, dismissHandlers, drag, open, overlayRef } =
+  const { direction, snapPoints, handleOnly, autoFocus, container, dismissHandlers, drag, open, overlayRef, modal } =
     useDrawerContext('Content');
   const portal = React.useContext(PortalContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
@@ -681,7 +714,22 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
-    return keepInsets(contentElement, direction);
+    let restore = keepInsets(contentElement, direction);
+    // Measured again on resize, for responsive offsets like `md:right-8`.
+    let frame = 0;
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        restore();
+        restore = keepInsets(contentElement, direction);
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(frame);
+      restore();
+    };
   }, [contentElement, direction]);
 
   useIsomorphicLayoutEffect(() => {
@@ -710,9 +758,14 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
           // the drawer itself, unless `autoFocus` asks for its first field. That keeps a touch open
           // from popping up the keyboard, as v1 did.
           if (event.defaultPrevented) {
-            // The handler may have focused something itself; keep that.
+            // The handler may have focused something itself; keep that. A page element only when the
+            // page stays usable, since a modal drawer's page is about to go inert.
             const active = document.activeElement;
-            return active instanceof HTMLElement && contentRef.current?.contains(active) ? active : contentRef.current;
+            const kept =
+              active instanceof HTMLElement &&
+              active !== document.body &&
+              (contentRef.current?.contains(active) || modal !== true);
+            return kept ? active : contentRef.current;
           }
           return autoFocus ? firstFocusable(contentRef.current) : contentRef.current;
         }
@@ -726,8 +779,17 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   const closeAutoFocus = React.useRef(onCloseAutoFocus);
   closeAutoFocus.current = onCloseAutoFocus;
   const wasOpen = React.useRef(open);
+  // What had focus before opening, for drawers opened without a `Drawer.Trigger`.
+  const focusedBefore = React.useRef<HTMLElement | null>(null);
   useIsomorphicLayoutEffect(() => {
     const closing = wasOpen.current && !open;
+    if (open && !wasOpen.current) {
+      const active = document.activeElement;
+      focusedBefore.current =
+        active instanceof HTMLElement && active !== document.body && !contentRef.current?.contains(active)
+          ? active
+          : null;
+    }
     wasOpen.current = open;
     const content = contentRef.current;
     if (!closing || !closeAutoFocus.current || finalFocus !== undefined || !content) return;
@@ -740,11 +802,24 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       const event = new Event('vaul.closeAutoFocus', { cancelable: true });
       closeAutoFocus.current?.(event);
       if (event.defaultPrevented || !hadFocus || !focusWasInside()) return;
+      // The trigger, as UI SDK would, or else what had focus before the drawer opened.
       const trigger = content.id ? document.querySelector<HTMLElement>(`[aria-controls="${content.id}"]`) : null;
-      trigger?.focus({ preventScroll: true });
+      const target = trigger ?? (focusedBefore.current?.isConnected ? focusedBefore.current : null);
+      target?.focus({ preventScroll: true });
     });
     return () => clearTimeout(timer);
   }, [open]);
+  // Unmounted while open, like a drawer removed by a route change: Radix still ran the handler.
+  const finalFocusRef = React.useRef(finalFocus);
+  finalFocusRef.current = finalFocus;
+  React.useEffect(
+    () => () => {
+      if (!wasOpen.current || !closeAutoFocus.current || finalFocusRef.current !== undefined) return;
+      const event = new Event('vaul.closeAutoFocus', { cancelable: true });
+      closeAutoFocus.current(event);
+    },
+    [],
+  );
   const resolvedFinalFocus = finalFocus ?? (onCloseAutoFocus ? 'none' : undefined);
 
   return (
@@ -779,8 +854,12 @@ const slotOf = (props: object) => (props as { 'data-slot'?: string })['data-slot
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"])';
 
+/** The first element in the drawer that can take focus, skipping hidden ones. */
 function firstFocusable(container: HTMLElement | null) {
-  return container?.querySelector<HTMLElement>(FOCUSABLE) ?? container;
+  const candidates = Array.from(container?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+  const visible = (el: HTMLElement) =>
+    el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length > 0;
+  return candidates.find(visible) ?? container;
 }
 
 /** With `handleOnly`, only presses that start on the handle can drag. See `drag-gate.ts`. */
@@ -881,6 +960,7 @@ export const Handle = React.forwardRef<HTMLDivElement, HandleProps>(function Han
         data-vaul-handle=""
         data-vaul-drawer-visible={open ? 'true' : 'false'}
         aria-hidden="true"
+        onClick={onClick}
         {...props}
       >
         {hitArea}

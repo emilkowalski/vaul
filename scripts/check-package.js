@@ -21,7 +21,7 @@ try {
     join(dir, tarball),
     'react@19',
     'react-dom@19',
-    '@types/react@19',
+    '@types/react@19.2.10',
     'typescript@5.9',
   ]);
 
