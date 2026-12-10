@@ -351,3 +351,14 @@ test("a field with React's autoFocus keeps focus as the drawer opens", async ({ 
   await page.keyboard.type('!');
   await expect(input).toHaveValue('preset query!');
 });
+
+test("an email field with React's autoFocus keeps its value as typing starts", async ({ page }) => {
+  await page.getByTestId('email-autofocus-trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('email-autofocus-content')).toBeVisible();
+  const input = page.getByTestId('email-autofocus-input');
+  await expect(input).toBeFocused();
+  await page.waitForTimeout(300);
+  await page.keyboard.type('x');
+  await expect(input).toHaveValue('foo@example.comx');
+});

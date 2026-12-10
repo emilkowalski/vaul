@@ -530,6 +530,15 @@ export default function Page() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="email-autofocus-trigger">React autoFocus, email</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="email-autofocus-content" className="bg-white h-[30vh] p-4">
+            <Drawer.Title>React autoFocus, email</Drawer.Title>
+            <input data-testid="email-autofocus-input" type="email" autoFocus defaultValue="foo@example.com" />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }

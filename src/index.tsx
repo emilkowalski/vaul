@@ -908,21 +908,13 @@ function dispatchOn(target: HTMLElement | null, type: string, handler: ((event: 
 
 /**
  * For a field that already has focus: UI SDK selects a filled field's text right after focusing
- * it, which would replace what's typed next. Its caret and selection are put back after that.
+ * it, which would replace what's typed next. Its `select()` is skipped for that moment, which
+ * also covers fields like `email` that have no selection to save and put back.
  */
 function keepSelection(el: HTMLElement) {
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    let start: number | null = null;
-    let end: number | null = null;
-    let direction: 'forward' | 'backward' | 'none' | null = null;
-    try {
-      ({ selectionStart: start, selectionEnd: end, selectionDirection: direction } = el);
-    } catch {
-      // Inputs like `number` have no selection.
-    }
-    if (start !== null && end !== null) {
-      queueMicrotask(() => el.setSelectionRange(start, end, direction ?? undefined));
-    }
+  if (el instanceof HTMLInputElement && !Object.prototype.hasOwnProperty.call(el, 'select')) {
+    el.select = () => {};
+    queueMicrotask(() => delete (el as { select?: unknown }).select);
   }
   return el;
 }
