@@ -100,6 +100,15 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   const sizedByInsets = (vertical ? style.height : style.width) === 'auto';
   const crossSizedByInsets = (vertical ? style.width : style.height) === 'auto';
   const minimum = vertical ? style.minHeight : style.minWidth;
+  // An auto margin on its own edge did nothing for a fixed drawer, but would push a flex item away.
+  const autoAtEdge = style.getPropertyValue(`margin-${side}`) === 'auto';
+  // With `content-box`, a size leaves out padding and borders, so those come off it too.
+  const edges =
+    style.boxSizing === 'content-box'
+      ? vertical
+        ? [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+        : [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
+      : [];
   // Vertical percentages resolve against the height, but vertical margins against the width, so
   // those become pixels: a probe with the inset as its height, in the same containing block.
   for (const key of ['top', 'bottom'] as const) {
@@ -118,6 +127,7 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   const offset = (key: Side) => insets[key] !== 'auto' && insets[key] !== '0px';
   const margins: Partial<Record<Side, string>> = {};
   if (offset(side)) margins[side] = insets[side];
+  else if (autoAtEdge) margins[side] = '0px';
   // With both ends set and no size of its own, the drawer spans between them, as in v1.
   const opposite = OPPOSITE[side];
   const spans = sizedByInsets && insets[opposite] !== 'auto';
@@ -141,7 +151,8 @@ export function keepInsets(el: HTMLElement, side: Side): (() => void) | null {
   // Centered with both sides set and no size across: as wide as the space between, as in v1, so
   // a `max-w-*` caps it, rather than shrinking to its content.
   if (centered && crossSizedByInsets && insets[start] !== 'auto' && insets[end] !== 'auto') {
-    properties.push([vertical ? 'width' : 'height', `calc(100% - ${insets[start]} - ${insets[end]})`]);
+    const less = [insets[start], insets[end], ...edges].map((value) => ` - ${value}`).join('');
+    properties.push([vertical ? 'width' : 'height', `calc(100%${less})`]);
   }
   const before = properties.map(
     ([property]) => [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const,

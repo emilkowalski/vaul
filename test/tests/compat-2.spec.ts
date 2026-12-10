@@ -30,9 +30,12 @@ test('focus chosen in onOpenAutoFocus and onCloseAutoFocus is kept', async ({ pa
 });
 
 test('onCloseAutoFocus runs when a controlled drawer closes, not when a close is refused', async ({ page }) => {
-  // From the keyboard, so the opener has focus in every browser.
-  await page.getByTestId('controlled-open').focus();
-  await page.keyboard.press('Enter');
+  // From the keyboard, so the opener has focus in every browser. Retried until the page hydrates.
+  await expect(async () => {
+    await page.getByTestId('controlled-open').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('controlled-content')).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await waitForRest(page.getByTestId('controlled-content'));
   await page.keyboard.press('Escape');
   await expect.poll(() => log(page)).toEqual(['request']);

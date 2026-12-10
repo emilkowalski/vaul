@@ -285,3 +285,30 @@ test('a drawer sized by its insets keeps them with tall content, which scrolls i
   const area = page.getByTestId('span-scroll-area');
   expect(await area.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
 });
+
+test('a centered content-box drawer keeps its side gaps', async ({ page }) => {
+  await openDrawer(page, 'content-box-trigger', 'content-box-content');
+  const content = page.getByTestId('content-box-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  // 448 plus 32 of padding, or the space between the 16px insets.
+  expect(Math.round(box.width)).toBe(Math.min(480, width - 32));
+  expect(Math.abs(box.x - (width - box.width) / 2)).toBeLessThan(1.5);
+});
+
+test('without autoFocus, opening focuses the drawer rather than its first field', async ({ page }) => {
+  await openDrawer(page, 'no-autofocus-trigger', 'no-autofocus-content');
+  await expect(page.getByTestId('no-autofocus-content')).toBeFocused();
+  await expect(page.getByTestId('no-autofocus-input')).not.toBeFocused();
+});
+
+test('a drawer with m-auto stays against its edge, centered across', async ({ page }) => {
+  await openDrawer(page, 'm-auto-trigger', 'm-auto-content');
+  const content = page.getByTestId('m-auto-content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(Math.round(viewport.height - (box.y + box.height))).toBe(0);
+  expect(Math.abs(box.x - (viewport.width - box.width) / 2)).toBeLessThan(1.5);
+});

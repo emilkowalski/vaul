@@ -799,7 +799,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
         }
       : autoFocus
       ? () => firstFocusable(contentRef.current)
-      : undefined);
+      : // As in v1, the drawer itself, from a mouse and keyboard too, not its first field.
+        () => contentRef.current);
 
   // Radix's `onCloseAutoFocus` runs once the drawer has closed and the page is usable again, so
   // the handler can focus something on the page; `preventDefault()` leaves focus where it is. UI

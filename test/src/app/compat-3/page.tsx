@@ -461,6 +461,53 @@ export default function Page() {
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>
+
+      {/* Centered with content-box sizing and padding. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="content-box-trigger">Centered, content-box</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="content-box-content"
+            style={{
+              position: 'fixed',
+              left: 16,
+              right: 16,
+              bottom: 0,
+              marginInline: 'auto',
+              maxWidth: 448,
+              padding: 16,
+              boxSizing: 'content-box',
+              background: 'white',
+            }}
+          >
+            <Drawer.Title>Content box</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* Fields, without autoFocus: opening focuses the drawer, not the first field. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="no-autofocus-trigger">No autoFocus</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content data-testid="no-autofocus-content" className="bg-white h-[30vh] p-4">
+            <Drawer.Title>No autoFocus</Drawer.Title>
+            <input data-testid="no-autofocus-input" />
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
+
+      {/* m-auto: auto margins along its own axis still leave it against its edge. */}
+      <Drawer.Root>
+        <Drawer.Trigger data-testid="m-auto-trigger">m-auto</Drawer.Trigger>
+        <Drawer.Portal>
+          <Drawer.Content
+            data-testid="m-auto-content"
+            className="fixed inset-x-0 bottom-0 m-auto max-w-md bg-white p-4"
+          >
+            <Drawer.Title>m-auto</Drawer.Title>
+          </Drawer.Content>
+        </Drawer.Portal>
+      </Drawer.Root>
     </div>
   );
 }
