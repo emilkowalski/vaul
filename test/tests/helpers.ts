@@ -14,7 +14,14 @@ export async function waitForRest(locator: Locator) {
       () =>
         locator.evaluate(async (el) => {
           const busy = () =>
-            el.getAnimations().some((a) => a.playState === 'running' || a.playState === 'paused' || a.pending) ||
+            // Scroll-linked animations (the scroll-snap driver's) never finish; only timed ones count.
+            el
+              .getAnimations()
+              .some(
+                (a) =>
+                  (!a.timeline || a.timeline instanceof DocumentTimeline) &&
+                  (a.playState === 'running' || a.playState === 'paused' || a.pending),
+              ) ||
             el.hasAttribute('data-dragging') ||
             el.hasAttribute('data-starting-style') ||
             el.hasAttribute('data-ending-style');

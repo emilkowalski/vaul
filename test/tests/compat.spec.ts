@@ -222,13 +222,13 @@ test.describe('Scaled background, v1 contract', () => {
         el.style.transform,
         el.style.transformOrigin,
         el.style.overflow,
-        el.style.borderRadius,
+        el.style.clipPath,
       ]);
     await wrapper.evaluate((el: HTMLElement) => {
       el.style.transform = 'translateX(1px)';
       el.style.transformOrigin = '10px 20px';
       el.style.overflow = 'auto';
-      el.style.borderRadius = '3px';
+      el.style.clipPath = 'inset(1px)';
     });
     // Compared with what the browser reports, since engines serialize some values differently.
     const before = await read();

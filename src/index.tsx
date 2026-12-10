@@ -197,10 +197,11 @@ export type DialogProps = {
   /** Runs once a drag has been let go and the drawer has decided, with whether it stays open. */
   onRelease?: (event: React.PointerEvent<HTMLDivElement>, open: boolean) => void;
   /**
-   * How the drawer moves. `"pointer"` follows touch, mouse and pen with a spring fitted to iOS
-   * sheets. `"scroll-snap"` uses the browser's own scrolling for bottom drawers. `"auto"` picks
-   * scroll snap for a bottom drawer on touch screens.
-   * @default 'pointer'
+   * How the drawer moves. `"scroll-snap"` moves a bottom drawer with the browser's own scrolling,
+   * so a touch drag runs off the main thread. `"pointer"` follows touch, mouse and pen from
+   * JavaScript. `"auto"` picks scroll snap for a bottom drawer on touch screens.
+   * @default 'auto' for a plain modal bottom drawer. 'pointer' with `snapPoints`, `container`,
+   * `physics`, `onDrag`, `onRelease` or `handleOnly`, or when `modal` isn't `true`.
    */
   driver?: DrawerDriver;
   /** Tunes the drawer's spring, fling and rubber band. Starts from `sheetPhysics.ios`. */
@@ -283,7 +284,7 @@ export function Root(props: DialogProps) {
     autoFocus = false,
     onDrag,
     onRelease,
-    driver = 'pointer',
+    driver,
     physics,
     modalAbove,
     onSnapPointChange,
@@ -372,6 +373,18 @@ export function Root(props: DialogProps) {
     snapPoints.indexOf(currentSnapPoint as SnapPoint) > snapPoints.indexOf(resolvedModalAbove);
   const resolvedPhysics = snapToSequentialPoint ? { ...physics, skipSnapPoints: false } : physics;
 
+  // Native scrolling can't report drags frame by frame, stop at points that leave the page usable,
+  // take custom physics, or be clipped to a container, so those drawers move from JavaScript.
+  const needsPointer =
+    direction !== 'bottom' ||
+    modal !== true ||
+    !!snapPoints?.length ||
+    !!resolvedContainer ||
+    !!physics ||
+    !!onDrag ||
+    !!onRelease;
+  const resolvedDriver = handleOnly ? 'pointer' : driver ?? (needsPointer ? 'pointer' : 'auto');
+
   const context: DrawerContextValue = {
     direction,
     snapPoints,
@@ -411,7 +424,7 @@ export function Root(props: DialogProps) {
           | undefined
       }
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
-      driver={handleOnly ? 'pointer' : driver}
+      driver={resolvedDriver}
       physics={resolvedPhysics}
       container={resolvedContainer}
     >
@@ -748,10 +761,18 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     });
   }, [container, contentElement, overlayRef]);
 
+  // Runs before UI SDK hears of the close, which happens in the root's own layout effect.
+  useIsomorphicLayoutEffect(() => {
+    if (contentElement && !open) holdExit(contentElement);
+  }, [contentElement, open]);
+
+  const inlineStyle = React.useRef(style);
+  inlineStyle.current = style;
+
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
-    let restore = keepInsets(contentElement, direction);
+    let restore = keepInsets(contentElement, direction, inlineStyle.current);
     if (!restore) return;
     // Measured again on resize, for responsive offsets like `md:right-8`.
     let frame = 0;
@@ -759,7 +780,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         restore?.();
-        restore = keepInsets(contentElement, direction);
+        restore = keepInsets(contentElement, direction, inlineStyle.current);
       });
     };
     window.addEventListener('resize', onResize);
@@ -886,6 +907,22 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     </DrawerContent>
   );
 });
+
+/**
+ * Keeps a drawer on screen until its release spring has carried it off. UI SDK waits for
+ * animations that start as the drawer closes, but it backdates a swipe's spring to the touch that
+ * let go, so the spring looks like an older animation and the drawer would vanish mid-swipe. This
+ * starts an animation that changes nothing and lasts as long as the spring has left.
+ */
+function holdExit(content: HTMLElement) {
+  const left = (content.getAnimations?.() ?? []).map(({ effect, playState }) => {
+    const timing = effect?.getComputedTiming();
+    const end = Number(timing?.endTime);
+    return playState === 'running' && Number.isFinite(end) ? end - Number(timing?.localTime ?? 0) : 0;
+  });
+  const duration = Math.max(0, ...left);
+  if (duration > 0) content.animate(null, { duration });
+}
 
 const slotOf = (props: object) => (props as { 'data-slot'?: string })['data-slot'];
 

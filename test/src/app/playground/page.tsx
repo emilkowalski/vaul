@@ -612,14 +612,14 @@ function Nesting() {
         title="Two levels"
         tags={['Touch', 'Mouse', 'Keyboard']}
         checks={[
-          'The parent shrinks and moves up as the child opens, and follows the child while you drag it',
+          'The child is almost as tall as the parent, which steps back so its top peeks out above the child',
           'Escape closes only the child',
           'Swiping the child closes only the child',
         ]}
       >
-        <Sheet trigger={<Open />} title="Parent" className="h-[85%]">
+        <Sheet trigger={<Open />} title="Parent" className="h-[96%]">
           <Filler paragraphs={2} />
-          <Sheet nested trigger={<Open>Open child</Open>} title="Child" className="h-[75%]">
+          <Sheet nested trigger={<Open>Open child</Open>} title="Child" className="h-[94%]">
             <Filler paragraphs={2} />
             <CloseRow label="Close child" />
           </Sheet>
@@ -631,9 +631,9 @@ function Nesting() {
         title="Three levels"
         checks={['Each level steps the one below back', 'Closing walks back down one at a time']}
       >
-        <Sheet trigger={<Open />} title="Level 1" className="h-[90%]">
-          <Sheet nested trigger={<Open>Level 2</Open>} title="Level 2" className="h-[80%]">
-            <Sheet nested trigger={<Open>Level 3</Open>} title="Level 3" className="h-[70%]">
+        <Sheet trigger={<Open />} title="Level 1" className="h-[96%]">
+          <Sheet nested trigger={<Open>Level 2</Open>} title="Level 2" className="h-[94%]">
+            <Sheet nested trigger={<Open>Level 3</Open>} title="Level 3" className="h-[92%]">
               <CloseRow />
             </Sheet>
           </Sheet>
@@ -661,8 +661,8 @@ function Nesting() {
           'Everything returns to normal after closing both',
         ]}
       >
-        <Sheet trigger={<Open />} title="Parent" shouldScaleBackground className="h-[85%]">
-          <Sheet nested trigger={<Open>Open child</Open>} title="Child" className="h-[75%]">
+        <Sheet trigger={<Open />} title="Parent" shouldScaleBackground className="h-[96%]">
+          <Sheet nested trigger={<Open>Open child</Open>} title="Child" className="h-[94%]">
             <CloseRow />
           </Sheet>
         </Sheet>

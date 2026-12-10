@@ -49,6 +49,50 @@ test.describe('Directions', () => {
         await expect(content).toBeHidden();
       });
 
+      test('slides out when swiped closed, rather than vanishing', async ({ page }, testInfo) => {
+        await page.getByTestId('trigger').nth(direction.index).click();
+        const content = page.locator(`[data-vaul-drawer-direction="${direction.name}"]`);
+        await expect(content).toBeVisible();
+        await waitForRest(content);
+        // How long it's on screen after the release, and whether it's still moving at the end.
+        const trace = content.evaluate(
+          (el) =>
+            new Promise<number>((resolve) => {
+              let released = 0;
+              for (const type of ['pointerup', 'touchend'])
+                addEventListener(type, () => (released ||= performance.now()), true);
+              const check = () => {
+                const gone = !el.isConnected || !el.checkVisibility();
+                if (released && gone) resolve(performance.now() - released);
+                else requestAnimationFrame(check);
+              };
+              check();
+            }),
+        );
+        const box = (await content.boundingBox())!;
+        const at = {
+          top: { x: box.width / 2, y: box.height - 40 },
+          bottom: { x: box.width / 2, y: 200 },
+          left: { x: box.width - 40, y: box.height / 2 },
+          right: { x: 40, y: box.height / 2 },
+        }[direction.name];
+        const pointer = pointerFor(testInfo);
+        if (pointer === 'mouse') {
+          // Trusted input: the bug depended on the browser's own event timestamps.
+          const { dx = 0, dy = 0 } = direction.swipe as { dx?: number; dy?: number };
+          await page.mouse.move(box.x + at.x, box.y + at.y);
+          await page.mouse.down();
+          for (let step = 1; step <= 12; step++) {
+            await page.mouse.move(box.x + at.x + (dx * step) / 12, box.y + at.y + (dy * step) / 12);
+            await page.waitForTimeout(16);
+          }
+          await page.mouse.up();
+        } else {
+          await swipe(page, content, { ...direction.swipe, duration: 300, at, pointer });
+        }
+        expect(await trace).toBeGreaterThan(120);
+      });
+
       test('settles back when swiped away from its edge', async ({ page }, testInfo) => {
         await page.getByTestId('trigger').nth(direction.index).click();
         const content = page.locator(`[data-vaul-drawer-direction="${direction.name}"]`);

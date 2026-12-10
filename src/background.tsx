@@ -7,9 +7,8 @@ import { useIsomorphicLayoutEffect, useWindowWidth } from './utils';
 /** Inline styles the outlet and Vaul write on the wrapper, removed once the drawer has closed. */
 const WRAPPER_PROPERTIES = [
   'transform',
-  'border-radius',
   'transform-origin',
-  'overflow',
+  'clip-path',
   '--drawer-progress',
   '--drawer-dim',
   '--drawer-expand',
@@ -40,7 +39,6 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
       transform: vertical
         ? ['scale(1) translate3d(0, 0, 0)', `scale(${scale}) translate3d(0, ${offset}, 0)`]
         : ['scale(1) translate3d(0, 0, 0)', `scale(${scale}) translate3d(${offset}, 0, 0)`],
-      borderRadius: ['0px', `${BORDER_RADIUS}px`],
     }),
     [vertical, scale],
   );
@@ -51,7 +49,7 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
       render={(props: object) => (
         <WrapperBridge
           outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref}
-          origin={vertical ? 'top' : 'left'}
+          direction={direction}
           present={present}
           blackBody={setBackgroundColorOnScale && !noBodyStyles}
         />
@@ -62,7 +60,7 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
 
 type BridgeProps = {
   outletRef: React.Ref<HTMLElement> | undefined;
-  origin: 'top' | 'left';
+  direction: DrawerDirection;
   present: boolean;
   blackBody: boolean;
 };
@@ -81,6 +79,29 @@ function snapshotStyles(el: HTMLElement, properties: string[]) {
     });
 }
 
+/**
+ * The wrapper scales from the top (or left) edge of the screen and is clipped to the part of it
+ * on screen, so a page scrolled down gets the same rounded corners as one at its top. v1 got that
+ * by pinning `body`, which lost the scroll position in Safari.
+ *
+ * The corners follow `--drawer-progress`, which the outlet writes, rather than being one of its
+ * keyframes: next to `transform`, they'd take that off the compositor. `overflow: hidden` would
+ * also unstick `position: sticky` headers.
+ */
+function frameToScreen(wrapper: HTMLElement, direction: DrawerDirection) {
+  const rect = wrapper.getBoundingClientRect();
+  const { innerWidth, innerHeight } = wrapper.ownerDocument.defaultView ?? window;
+  const vertical = direction === 'top' || direction === 'bottom';
+  const x = vertical ? innerWidth / 2 - rect.left : -rect.left;
+  const y = vertical ? -rect.top : innerHeight / 2 - rect.top;
+  // Under a bottom drawer the page runs on past the screen, behind the browser's toolbars.
+  const below = direction === 'bottom' ? innerHeight : 0;
+  const top = Math.max(0, -rect.top);
+  const bottom = Math.max(0, rect.bottom - innerHeight - below);
+  wrapper.style.transformOrigin = `${x}px ${y}px`;
+  wrapper.style.clipPath = `inset(${top}px 0px ${bottom}px round calc(var(--drawer-progress, 0) * ${BORDER_RADIUS}px))`;
+}
+
 function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
   if (typeof ref === 'function') {
     const cleanup = ref(el);
@@ -97,11 +118,11 @@ function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
 
 /**
  * Only while the drawer is on screen is the wrapper handed to the outlet, which writes the
- * keyframes and `--drawer-*` variables onto it, and clipped to its rounded corners. Once the
+ * keyframes and `--drawer-*` variables onto it, and clipped to the screen. Once the
  * drawer has fully closed, the wrapper's own inline styles are put back exactly as they were, so
  * it doesn't keep a transform that would trap `position: fixed` children.
  */
-function WrapperBridge({ outletRef, origin, present, blackBody }: BridgeProps) {
+function WrapperBridge({ outletRef, direction, present, blackBody }: BridgeProps) {
   // Read when attaching, so a new ref identity on a re-render doesn't reattach mid-animation.
   const latestRef = React.useRef(outletRef);
   latestRef.current = outletRef;
@@ -114,8 +135,7 @@ function WrapperBridge({ outletRef, origin, present, blackBody }: BridgeProps) {
     if (!wrapper) return;
 
     const restoreWrapper = snapshotStyles(wrapper, WRAPPER_PROPERTIES);
-    wrapper.style.transformOrigin = origin;
-    wrapper.style.overflow = 'hidden';
+    frameToScreen(wrapper, direction);
     const detach = attach(outletRef, wrapper);
 
     const restoreBody = blackBody ? snapshotStyles(document.body, ['background']) : undefined;
@@ -126,7 +146,7 @@ function WrapperBridge({ outletRef, origin, present, blackBody }: BridgeProps) {
       restoreWrapper();
       restoreBody?.();
     };
-  }, [present, origin, blackBody]);
+  }, [present, direction, blackBody]);
 
   return null;
 }

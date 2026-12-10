@@ -13,8 +13,33 @@
  */
 [data-vaul-drawer][data-vaul-drawer]:not([data-vaul-measuring]) {
   position: relative !important;
+}
+[data-vaul-drawer][data-vaul-drawer]:not([data-vaul-measuring]):not([data-driver='scroll-snap']) {
   /* Important so inline insets don't apply on top of the margins they're carried over as. */
   inset: auto !important;
+}
+/*
+ * On touch screens a bottom drawer is moved by its viewport's native scrolling (UI SDK's
+ * scroll-snap driver), which sets `top` inline. In flow, it keeps the sizes and margins it has
+ * elsewhere. The viewport reaches 120px below the screen; the padding keeps that out of
+ * percentage heights.
+ */
+[data-vaul-drawer][data-vaul-drawer][data-driver='scroll-snap']:not([data-vaul-measuring]) {
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  /* It scrolls up until it meets the edge, so a gap below it is made by starting higher. */
+  margin-top: calc(-1 * var(--vaul-gap, 0px)) !important;
+}
+:where([data-vaul-drawer][data-driver='scroll-snap']) {
+  max-height: 100%;
+}
+[data-slot='drawer-viewport']:has(> [data-vaul-drawer][data-driver='scroll-snap']) {
+  box-sizing: border-box !important;
+  padding-bottom: 120px !important;
+}
+:where([data-driver='scroll-snap'] [data-vaul-no-drag]) {
+  touch-action: pan-x;
 }
 [data-vaul-drawer][data-vaul-measuring='insets'] {
   display: none !important;
