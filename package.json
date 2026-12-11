@@ -1,23 +1,19 @@
 {
   "name": "vaul",
-  "version": "1.1.2",
+  "version": "2.0.0-beta.0",
   "description": "Drawer component for React.",
   "main": "./dist/index.js",
-  "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
     "style.css"
   ],
   "exports": {
-    "import": {
-      "types": "./dist/index.d.mts",
-      "default": "./dist/index.mjs"
-    },
-    "require": {
+    ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./style.css": "./style.css"
   },
   "scripts": {
     "type-check": "tsc --noEmit",
@@ -26,7 +22,10 @@
     "dev": "bunchee --watch",
     "dev:test": "turbo run dev --filter=test...",
     "format": "prettier --write .",
-    "test": "playwright test"
+    "test": "pnpm test:unit && playwright test",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "check-package": "node scripts/check-package.js"
   },
   "keywords": [
     "react",
@@ -45,25 +44,39 @@
     "url": "https://github.com/emilkowalski/vaul/issues"
   },
   "devDependencies": {
-    "@playwright/test": "^1.37.1",
-    "@radix-ui/react-dialog": "^1.0.4",
-    "@types/node": "20.5.7",
-    "@types/react": "18.2.55",
-    "@types/react-dom": "18.2.18",
-    "bunchee": "^5.1.5",
-    "eslint": "^7.32.0",
+    "@axe-core/playwright": "4.10.2",
+    "@playwright/test": "1.65.2",
+    "@testing-library/dom": "10.4.0",
+    "@testing-library/react": "16.3.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "bunchee": "^7.1.1",
+    "jsdom": "26.1.0",
     "prettier": "^2.5.1",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "turbo": "1.6",
-    "typescript": "5.2.2"
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
   },
   "peerDependencies": {
-    "react": "^16.8 || ^17.0 || ^18.0 || ^19.0.0 || ^19.0.0-rc",
-    "react-dom": "^16.8 || ^17.0 || ^18.0 || ^19.0.0 || ^19.0.0-rc"
+    "@types/react": ">=19.2.10",
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
   },
   "packageManager": "pnpm@8.8.0",
   "dependencies": {
-    "@radix-ui/react-dialog": "^1.1.1"
-  }
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/react": "0.1.0-beta.25"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "type": "module"
 }

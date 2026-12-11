@@ -1,18 +1,10 @@
-export const TRANSITIONS = {
-  DURATION: 0.5,
-  EASE: [0.32, 0.72, 0, 1],
-};
-
-export const VELOCITY_THRESHOLD = 0.4;
-
-export const CLOSE_THRESHOLD = 0.25;
-
-export const SCROLL_LOCK_TIMEOUT = 100;
-
-export const BORDER_RADIUS = 8;
-
-export const NESTED_DISPLACEMENT = 16;
-
+/** How far, in px, the page behind a drawer is inset when `shouldScaleBackground` is on. */
 export const WINDOW_TOP_OFFSET = 26;
 
-export const DRAG_CLASS = 'vaul-dragging';
+/** Corner radius, in px, of the page behind a drawer when `shouldScaleBackground` is on. */
+export const BORDER_RADIUS = 8;
+
+/** How far, in px, a drawer steps back when a drawer opened from inside it rises. */
+export const NESTED_DISPLACEMENT = 16;
+
+export const WRAPPER_SELECTOR = '[data-vaul-drawer-wrapper], [vaul-drawer-wrapper]';
