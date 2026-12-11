@@ -311,6 +311,50 @@ for (const query of ['', '?native']) {
       expect(top).toBe(0);
     });
 
+    test('scrolling back with the keyboard closed resizes nothing on the way', async ({ page }) => {
+      const content = await open(page, 'A full form', query);
+      const field = content.locator('textarea').first();
+      await content.locator('input').first().tap();
+      await keyboard(page, KEYBOARD);
+      await field.evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+      await page.waitForTimeout(1500);
+      await field.evaluate((el) => (el as HTMLElement).blur());
+      await keyboard(page, 0);
+      const heights = await field.evaluate(async (el) => {
+        let area = el.parentElement!;
+        while (!/auto|scroll/.test(getComputedStyle(area).overflowY)) area = area.parentElement!;
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        const heights = new Set([area.scrollHeight]);
+        while (area.scrollTop > 0) {
+          area.scrollTop -= 10;
+          await new Promise(requestAnimationFrame);
+          heights.add(area.scrollHeight);
+        }
+        return heights.size;
+      });
+      expect(heights).toBe(1);
+    });
+
+    test('a field scrolled away from by hand is not scrolled back to', async ({ page }) => {
+      const content = await open(page, 'A full form', query);
+      const field = content.locator('textarea').first();
+      await content.locator('input').first().tap();
+      await keyboard(page, KEYBOARD);
+      await field.evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+      await page.waitForTimeout(1500);
+      await field.dispatchEvent('wheel');
+      const area = await field.evaluateHandle((el) => {
+        let area = el.parentElement!;
+        while (!/auto|scroll/.test(getComputedStyle(area).overflowY)) area = area.parentElement!;
+        area.scrollTop = 0;
+        return area;
+      });
+      // Its suggestions come and go, which changes its height.
+      await keyboard(page, KEYBOARD + 50);
+      await page.waitForTimeout(900);
+      expect(await area.evaluate((el) => el.scrollTop)).toBe(0);
+    });
+
     test('a raised drawer that gets taller stays below the top of the screen', async ({ page }) => {
       const content = await open(page, 'Input at the bottom', query);
       await content.locator('input').tap();

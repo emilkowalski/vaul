@@ -13,7 +13,7 @@ const TOP_GAP = 26;
 const GAP_BELOW = 54;
 const GAP_ABOVE = 24;
 /** With this much of its scrollable part above the keyboard, a drawer has no need to rise. */
-const ENOUGH = 180;
+const ENOUGH = 130;
 /** Short of this, it rises even where it stayed put at first. */
 const BARELY = 80;
 /** A smaller change of the visible area is the browser's toolbar. */
@@ -26,6 +26,8 @@ const PATIENCE = 1500;
 const CHECK_EVERY = 150;
 const CHECKS = 4;
 const TAP_SLOP = 10;
+/** How long after the last scroll it counts as over. */
+const REST = 400;
 
 const KEYBOARDLESS =
   /^(button|checkbox|color|date|datetime-local|file|hidden|image|month|radio|range|reset|submit|time|week)$/;
@@ -81,6 +83,17 @@ const translateY = (value: string) => parseFloat(value.split(' ')[1] ?? '') || 0
 const isIOS = () =>
   /iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+/**
+ * Chrome calls the visual viewport's listeners in the order they were added, capturing or not, so
+ * getting ahead of UI SDK's takes being there before any drawer is.
+ */
+const silencers = new Set<() => void>();
+if (typeof window !== 'undefined') {
+  const silenceAll = () => silencers.forEach((silence) => silence());
+  window.visualViewport?.addEventListener('resize', silenceAll);
+  window.visualViewport?.addEventListener('scroll', silenceAll);
+}
+
 /** What drawers still have to put back once their exit is over. */
 const leaving = new WeakMap<HTMLElement, () => void>();
 
@@ -102,6 +115,9 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   let frame = 0;
   let checking = 0;
   let revealing = false;
+  let resting = 0;
+  /** Scrolled by hand since the field was focused, so it's not scrolled back to. */
+  let handsOff = false;
   let reported = Math.round(viewport.height);
   let pressed: EventTarget[] = [];
   let touch: { x: number; y: number } | null = null;
@@ -182,7 +198,9 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       area.addEventListener('scroll', onAreaScroll, { passive: true });
     }
     if (area !== content) {
-      area.style.paddingBottom = `${room.own + Math.ceil(amount)}px`;
+      // Only ever more of it, or what's scrolled would be pulled back as the keyboard's height comes in.
+      const now = parseFloat(area.style.paddingBottom) || 0;
+      area.style.paddingBottom = `${Math.max(now, room.own + Math.ceil(amount))}px`;
       return;
     }
     if (!spacer) {
@@ -192,7 +210,8 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       spacer = { el, base: content.scrollHeight };
       content.append(el);
     }
-    spacer.el.style.height = `${spacer.base + Math.ceil(amount)}px`;
+    const now = parseFloat(spacer.el.style.height) || 0;
+    spacer.el.style.height = `${Math.max(now, spacer.base + Math.ceil(amount))}px`;
   }
 
   /** Keeps only the room that's scrolled into, so nothing moves. */
@@ -225,9 +244,13 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     }
   }
 
-  function onAreaScroll(event: Event) {
-    if (!inset) trimRoom(event.currentTarget as HTMLElement);
+  /** Once nothing moves, as giving up room takes a layout and shortens the scroll under the finger. */
+  function trimAtRest() {
+    view!.clearTimeout(resting);
+    if (!inset && rooms.size) resting = view!.setTimeout(() => Array.from(rooms.keys()).forEach(trimRoom), REST);
   }
+
+  const onAreaScroll = () => trimAtRest();
 
   /* Making way --------------------------------------------------------------------------- */
 
@@ -279,12 +302,16 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
     if (!host) return;
     const started = !inset;
-    if (started) reveal = true;
+    if (started) {
+      reveal = true;
+      handsOff = false;
+      view!.clearTimeout(resting);
+    }
     inset = next;
     if (!next || !field) {
       raise(0);
       raised = false;
-      Array.from(rooms.keys()).forEach(trimRoom);
+      trimAtRest();
       return;
     }
 
@@ -314,7 +341,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     if (hidden >= 1) makeRoom(area, hidden);
     // It has nothing to scroll, other than what a drawer clips.
     else if (area === content && !/auto|scroll/.test(view!.getComputedStyle(content).overflowY)) return;
-    if (!reveal) return;
+    if (!reveal || handsOff) return;
     const box = area.getBoundingClientRect();
     const bottom = Math.min(box.bottom + shift, visible) - GAP_BELOW;
     const top = Math.max(box.top + shift, viewport!.offsetTop) + GAP_ABOVE;
@@ -460,7 +487,13 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     checking = 0;
   }
 
+  /** From here on, what's in view is up to the user. */
+  const onScrolledByHand = () => {
+    if (inset) handsOff = true;
+  };
+
   function onFocusIn(event: FocusEvent) {
+    handsOff = false;
     const field = focused();
     if (field && !covered() && !inset) {
       // Focus moved by script may not open the keyboard; a press on the field or its label does.
@@ -513,6 +546,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     silence();
   };
 
+  silencers.add(silence);
   // On the window, to get to a tap before UI SDK does.
   if (isIOS()) {
     view.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
@@ -524,6 +558,8 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   doc.addEventListener('pointerdown', onPress, { capture: true, passive: true });
   content.addEventListener('focusin', onFocusIn);
   content.addEventListener('focusout', onFocusOut);
+  content.addEventListener('touchmove', onScrolledByHand, { passive: true });
+  content.addEventListener('wheel', onScrolledByHand, { passive: true });
   viewport.addEventListener('resize', onViewport, true);
   viewport.addEventListener('scroll', onViewport, true);
   // It may get taller with the keyboard open, or be dragged to another snap point.
@@ -549,6 +585,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   if (focused()) schedule();
 
   return () => {
+    silencers.delete(silence);
     view.removeEventListener('touchstart', onTouchStart, true);
     view.removeEventListener('touchend', onTouchEnd, true);
     observer?.disconnect();
@@ -562,10 +599,13 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     doc.removeEventListener('pointerdown', onPress, true);
     content.removeEventListener('focusin', onFocusIn);
     content.removeEventListener('focusout', onFocusOut);
+    content.removeEventListener('touchmove', onScrolledByHand);
+    content.removeEventListener('wheel', onScrolledByHand);
     viewport.removeEventListener('resize', onViewport, true);
     viewport.removeEventListener('scroll', onViewport, true);
     view.clearTimeout(waiting);
     view.clearTimeout(checking);
+    view.clearTimeout(resting);
     view.cancelAnimationFrame(frame);
     disguised?.();
     // It comes down as it leaves, rather than at once, and what's scrolled stays until it's gone.
