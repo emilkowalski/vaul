@@ -38,6 +38,10 @@
   box-sizing: border-box !important;
   padding-bottom: 120px !important;
 }
+/* The keyboard is followed in `keyboard.ts`, without resizing the drawer. */
+[data-slot='drawer-viewport']:has(> [data-vaul-drawer]) {
+  --keyboard-inset: 0px !important;
+}
 :where([data-driver='scroll-snap'] [data-vaul-no-drag]) {
   touch-action: pan-x;
 }

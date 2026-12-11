@@ -60,7 +60,7 @@ With `modal={false}`, `Drawer.Overlay` renders nothing, as in v1, so the page st
 
 ## Props that no longer do anything
 
-These are still accepted so upgrades compile, and are marked deprecated: `nested` (nesting is automatic), `closeThreshold`, `scrollLockTimeout`, `fixed`, `repositionInputs` (the drawer follows the on-screen keyboard on its own), `disablePreventScroll` and `preventScrollRestoration` (Vaul no longer positions `body` or moves the page's scroll to lock it). `noBodyStyles` still keeps `shouldScaleBackground` from turning `body` black.
+These are still accepted so upgrades compile, and are marked deprecated: `nested` (nesting is automatic), `closeThreshold`, `scrollLockTimeout`, `fixed`, `repositionInputs` (a focused field scrolls clear of the on-screen keyboard, and only a drawer too short for that moves), `disablePreventScroll` and `preventScrollRestoration` (Vaul no longer positions `body` or moves the page's scroll to lock it). `noBodyStyles` still keeps `shouldScaleBackground` from turning `body` black.
 
 ## Testing with jsdom
 

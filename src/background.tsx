@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DrawerOutlet } from '@ui-sdk/react/drawer';
 import { BORDER_RADIUS, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
+import { retainSpringKeyframes } from './spring-keyframes';
 import type { DrawerDirection } from './types';
 import { useIsomorphicLayoutEffect, useWindowWidth } from './utils';
 
@@ -32,16 +33,16 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
   const width = useWindowWidth();
   const vertical = direction === 'top' || direction === 'bottom';
   const scale = width ? (width - WINDOW_TOP_OFFSET) / width : 1;
-  const offset = 'calc(env(safe-area-inset-top) + 14px)';
 
-  const keyframes = React.useMemo(
-    () => ({
-      transform: vertical
-        ? ['scale(1) translate3d(0, 0, 0)', `scale(${scale}) translate3d(0, ${offset}, 0)`]
-        : ['scale(1) translate3d(0, 0, 0)', `scale(${scale}) translate3d(${offset}, 0, 0)`],
-    }),
+  // The wrapper's transform partway through: 0 at rest, 1 with the drawer open.
+  const transformAt = React.useCallback(
+    (amount: number) => {
+      const shift = `calc((env(safe-area-inset-top, 0px) + 14px) * ${amount})`;
+      return `scale(${1 + (scale - 1) * amount}) translate3d(${vertical ? `0px, ${shift}` : `${shift}, 0px`}, 0px)`;
+    },
     [vertical, scale],
   );
+  const keyframes = React.useMemo(() => ({ transform: [transformAt(0), transformAt(1)] }), [transformAt]);
 
   return (
     <DrawerOutlet
@@ -51,6 +52,7 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
           outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref}
           direction={direction}
           present={present}
+          transformAt={transformAt}
           blackBody={setBackgroundColorOnScale && !noBodyStyles}
         />
       )}
@@ -62,6 +64,7 @@ type BridgeProps = {
   outletRef: React.Ref<HTMLElement> | undefined;
   direction: DrawerDirection;
   present: boolean;
+  transformAt: (amount: number) => string;
   blackBody: boolean;
 };
 
@@ -122,10 +125,12 @@ function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
  * drawer has fully closed, the wrapper's own inline styles are put back exactly as they were, so
  * it doesn't keep a transform that would trap `position: fixed` children.
  */
-function WrapperBridge({ outletRef, direction, present, blackBody }: BridgeProps) {
+function WrapperBridge({ outletRef, direction, present, transformAt, blackBody }: BridgeProps) {
   // Read when attaching, so a new ref identity on a re-render doesn't reattach mid-animation.
   const latestRef = React.useRef(outletRef);
   latestRef.current = outletRef;
+  const latestTransformAt = React.useRef(transformAt);
+  latestTransformAt.current = transformAt;
 
   useIsomorphicLayoutEffect(() => {
     const outletRef = latestRef.current;
@@ -136,6 +141,11 @@ function WrapperBridge({ outletRef, direction, present, blackBody }: BridgeProps
 
     const restoreWrapper = snapshotStyles(wrapper, WRAPPER_PROPERTIES);
     frameToScreen(wrapper, direction);
+    const releaseSprings = retainSpringKeyframes(
+      wrapper,
+      'transform',
+      () => (amount) => latestTransformAt.current(amount),
+    );
     const detach = attach(outletRef, wrapper);
 
     const restoreBody = blackBody ? snapshotStyles(document.body, ['background']) : undefined;
@@ -143,6 +153,7 @@ function WrapperBridge({ outletRef, direction, present, blackBody }: BridgeProps
 
     return () => {
       detach();
+      releaseSprings();
       restoreWrapper();
       restoreBody?.();
     };

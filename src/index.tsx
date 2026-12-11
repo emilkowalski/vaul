@@ -32,6 +32,9 @@ import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
 import { closestInPath, originalTarget } from './events';
 import { retainForeignLayers } from './foreign-layers';
+import { capHeight, followKeyboard } from './keyboard';
+import { mixOpacity, mixTranslate, retainSpringKeyframes } from './spring-keyframes';
+import { catchInPlace, closeOutOfSight } from './swipe-away';
 import type { DrawerDirection, SnapPoint } from './types';
 import {
   asChildProps,
@@ -653,12 +656,20 @@ export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children
     forceMount?: true;
   };
 
+/** Refs, so they're in place before UI SDK starts the opening animation. */
+const springOverlay = (el: HTMLElement | null) => {
+  if (el) return retainSpringKeyframes(el, 'opacity', mixOpacity);
+};
+const springContent = (el: HTMLElement | null) => {
+  if (el) return retainSpringKeyframes(el, 'translate', mixTranslate(el));
+};
+
 export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function Overlay(
   { asChild, children, forceMount: _forceMount, ...props },
   ref,
 ) {
   const { snapPoints, modal, open, overlayRef, overlayDimmed } = useDrawerContext('Overlay');
-  const composedRef = React.useMemo(() => composeRefs(ref, overlayRef), [ref, overlayRef]);
+  const composedRef = React.useMemo(() => composeRefs(ref, overlayRef, springOverlay), [ref, overlayRef]);
   const { element, children: content } = asChildProps(asChild, children);
   // Like v1, a drawer that leaves the page usable has no overlay to block it.
   if (modal === false) return null;
@@ -701,6 +712,9 @@ export type ContentProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children
     forceMount?: true;
   };
 
+/** The drawers this one is opened from inside, closest first. */
+const ParentsContext = React.createContext<Array<React.RefObject<HTMLDivElement | null>>>([]);
+
 export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function Content(
   {
     asChild,
@@ -720,14 +734,28 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   },
   ref,
 ) {
-  const { direction, snapPoints, handleOnly, autoFocus, container, dismissHandlers, drag, open, overlayRef, modal } =
-    useDrawerContext('Content');
+  const {
+    direction,
+    snapPoints,
+    handleOnly,
+    autoFocus,
+    container,
+    dismissHandlers,
+    drag,
+    open,
+    overlayRef,
+    modal,
+    dismissible,
+  } = useDrawerContext('Content');
   const portal = React.useContext(PortalContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
   // The element comes and goes as the drawer opens and closes, so effects follow it in state.
   const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
   // Stable, so a callback ref isn't detached and reattached on every render.
-  const composedRef = React.useMemo(() => composeRefs(ref, contentRef, setContentElement), [ref]);
+  const composedRef = React.useMemo(
+    () => composeRefs<HTMLDivElement>(ref, contentRef, setContentElement, springContent),
+    [ref],
+  );
   const width = useWindowWidth();
   const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
 
@@ -761,9 +789,44 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     });
   }, [container, contentElement, overlayRef]);
 
+  const parents = React.useContext(ParentsContext);
+  const ancestry = React.useMemo(() => [contentRef, ...parents], [parents]);
+
   // Runs before UI SDK hears of the close, which happens in the root's own layout effect.
   useIsomorphicLayoutEffect(() => {
-    if (contentElement && !open) holdExit(contentElement);
+    if (!contentElement || open) return;
+    holdExit(contentElement);
+    // The drawers below step forward again. UI SDK does this itself, except when native scrolling
+    // swiped the drawer away: its scroll drives them there, and once it's gone they'd jump back.
+    parents.forEach(({ current }, depth) => current?.style.setProperty('--drawer-stack', String(depth)));
+  }, [contentElement, open, parents]);
+
+  // In a layout effect, so it's cleaned up as the exit starts.
+  useIsomorphicLayoutEffect(() => {
+    if (contentElement && open) return followKeyboard(contentElement, direction, modal === true);
+  }, [contentElement, open, direction, modal]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (contentElement) return capHeight(contentElement, direction);
+  }, [contentElement, direction]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (contentElement && open && direction === 'bottom') {
+      const stops = [catchInPlace(contentElement), dismissible ? closeOutOfSight(contentElement) : null];
+      return () => stops.forEach((stop) => stop?.());
+    }
+  }, [contentElement, open, direction, dismissible]);
+
+  // Its viewport stays until the exit is over. A swipe that starts on it would scroll the drawer
+  // below out of sight without that drawer hearing of a finger, and so without closing it.
+  useIsomorphicLayoutEffect(() => {
+    if (!contentElement || open || contentElement.dataset.driver !== 'scroll-snap') return;
+    const host = contentElement.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+    if (!host) return;
+    host.style.pointerEvents = 'none';
+    return () => {
+      host.style.pointerEvents = 'auto';
+    };
   }, [contentElement, open]);
 
   const inlineStyle = React.useRef(style);
@@ -903,7 +966,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       finalFocus={resolvedFinalFocus}
       render={renderWith('div', element, stateAttribute, slotOf(props))}
     >
-      {content}
+      <ParentsContext.Provider value={ancestry}>{content}</ParentsContext.Provider>
     </DrawerContent>
   );
 });

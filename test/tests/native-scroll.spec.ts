@@ -105,6 +105,7 @@ test.describe('Native scrolling', () => {
         page
           .locator('[data-vaul-drawer-wrapper]')
           .evaluate((el) => Number(getComputedStyle(el).transform.match(/matrix\(([^,]+)/)?.[1]));
+      await expect.poll(scale).toBeLessThan(1);
       const open = await scale();
       const box = (await page.getByTestId('content').boundingBox())!;
       await touchSwipe(page, { x: box.x + box.width / 2, y: box.y + 60 }, 200, { ms: 400, release: false });
@@ -136,6 +137,85 @@ test.describe('Native scrolling', () => {
       await page.waitForTimeout(600);
       expect(await scrolled()).toBeLessThan(after);
       expect(Math.abs((await content.boundingBox())!.y - rest.y)).toBeLessThan(1.5);
+    });
+
+    test('one swiped out of sight cannot be pulled back up', async ({ page }) => {
+      // As on an iPhone, where UI SDK waits for the scroll to come to rest below the screen.
+      await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+      await page.goto('/playground?native');
+      await page.waitForLoadState('networkidle');
+      const card = page
+        .locator('div.rounded-xl')
+        .filter({ has: page.getByRole('heading', { name: 'Short content', exact: true }) });
+      await card.getByRole('button').last().click();
+      const content = page.locator('[data-vaul-drawer][data-open]');
+      await waitForRest(content);
+      const box = (await content.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const height = page.viewportSize()!.height;
+      // Out of sight, but short of where it's parked.
+      const client = await touchSwipe(page, { x, y: box.y + 20 }, 100, { ms: 80, release: false });
+      await page.evaluate(() => {
+        const host = document.querySelector('[data-vaul-drawer][data-open]')!.parentElement!;
+        host.style.scrollSnapType = 'none';
+        host.scrollTop = 60;
+      });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.locator('[data-vaul-drawer][data-open]')).toHaveCount(0, { timeout: 400 });
+      await touchSwipe(page, { x, y: height - 60 }, -300, { client });
+      await page.waitForTimeout(400);
+      await expect(page.locator('[data-vaul-drawer][data-open]')).toHaveCount(0);
+    });
+
+    test('a swipe its owner refuses brings it back, still draggable', async ({ page }) => {
+      await page.goto('/controlled?native');
+      await openDrawer(page);
+      const content = page.getByTestId('content');
+      const rest = (await content.boundingBox())!;
+      await touchSwipe(page, { x: rest.x + rest.width / 2, y: rest.y + 40 }, 400);
+      await page.waitForTimeout(1500);
+      await expect(content).toBeVisible();
+      expect(Math.abs((await content.boundingBox())!.y - rest.y)).toBeLessThan(1.5);
+      const scrolls = await content.evaluate((el) => getComputedStyle(el.parentElement!).overflowY);
+      expect(scrolls).toBe('scroll');
+    });
+
+    test('swiping nested drawers away puts the ones below back where they were', async ({ page }) => {
+      await page.goto('/playground?native');
+      await page.waitForLoadState('networkidle');
+      const card = page
+        .locator('div.rounded-xl')
+        .filter({ has: page.getByRole('heading', { name: 'Three levels', exact: true }) });
+      await card.getByRole('button').last().click();
+      const open = page.locator('[data-vaul-drawer][data-open]');
+      const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+      for (const level of [1, 2, 3]) {
+        await expect(open).toHaveCount(level);
+        await waitForRest(open.last());
+        boxes.push((await open.last().boundingBox())!);
+        if (level < 3) await open.last().locator('button[aria-haspopup="dialog"]').first().click();
+      }
+      for (const level of [2, 1]) {
+        const top = (await open.last().boundingBox())!;
+        // All the way: a slow machine turns a shorter swipe into too slow a one to close it.
+        const down = Math.min(top.height, page.viewportSize()!.height - top.y - 20);
+        await touchSwipe(page, { x: top.x + top.width / 2, y: top.y + 12 }, down);
+        await expect(open).toHaveCount(level);
+        // Recorded each frame: never jumping back to where it was stepped back to.
+        const trace = await open.last().evaluate(async (el) => {
+          const widths: number[] = [];
+          for (let frame = 0; frame < 30; frame++) {
+            widths.push(el.getBoundingClientRect().width);
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+          return widths;
+        });
+        for (let i = 1; i < trace.length; i++) expect(trace[i]!).toBeGreaterThan(trace[i - 1]! - 0.5);
+        const box = (await open.last().boundingBox())!;
+        for (const key of ['x', 'y', 'width', 'height'] as const) {
+          expect(Math.abs(box[key] - boxes[level - 1]![key]), key).toBeLessThan(1);
+        }
+      }
     });
 
     test('data-vaul-no-drag areas do not drag the drawer', async ({ page }) => {
