@@ -114,9 +114,9 @@ export type DialogProps = {
    */
   disablePreventScroll?: boolean;
   /**
-   * When `true` Vaul will reposition inputs rather than scroll then into view if the keyboard is in the way.
-   * Setting it to `false` will fall back to the default browser behavior.
-   * @default true when {@link snapPoints} is defined
+   * Reposition inputs when the keyboard would cover them, with or without snap points.
+   * Set to `false` to use the browser's default scrolling behavior.
+   * @default true
    */
   repositionInputs?: boolean;
   /**
