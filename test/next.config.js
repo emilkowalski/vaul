@@ -8,6 +8,8 @@ const lanAddresses = Object.values(networkInterfaces())
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // `scripts/bench.mjs` builds into its own directory, so it never touches the dev server's.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   devIndicators: false,
   allowedDevOrigins: [...lanAddresses, '*.local'],
 };

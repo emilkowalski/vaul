@@ -39,6 +39,9 @@ importers:
       bunchee:
         specifier: ^7.1.1
         version: 7.1.1(typescript@5.9.3)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       jsdom:
         specifier: 26.1.0
         version: 26.1.0

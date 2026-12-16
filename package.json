@@ -52,6 +52,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "bunchee": "^7.1.1",
+    "esbuild": "0.28.2",
     "jsdom": "26.1.0",
     "prettier": "^2.5.1",
     "react": "^19.3.1",
