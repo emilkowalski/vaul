@@ -95,6 +95,114 @@ if (typeof window !== 'undefined') {
 /** What drawers still have to put back once their exit is over. */
 const leaving = new WeakMap<HTMLElement, () => void>();
 
+/**
+ * Room to scroll a field near the end of what scrolls clear of the keyboard: padding at the bottom
+ * of a scroll area, or a spacer in a drawer that scrolls itself. It only grows while the keyboard
+ * is up, and gives back only what nothing is scrolled into, so nothing moves.
+ */
+function roomToScroll(content: HTMLElement, onScroll: () => void) {
+  const view = content.ownerDocument.defaultView!;
+  const rooms = new Map<HTMLElement, { own: number; restore: () => void }>();
+  /** Extends what a drawer without a scroll area can scroll, as padding may only squeeze its layout. */
+  let spacer: { el: HTMLElement; base: number } | null = null;
+  let heldHeight: string | null = null;
+
+  function make(area: HTMLElement, amount: number) {
+    rooms.forEach((_, other) => other !== area && trim(other));
+    let room = rooms.get(area);
+    if (!room) {
+      // Held at its height, so a drawer sized by its content doesn't grow by the room.
+      if (heldHeight === null) {
+        heldHeight = content.style.height;
+        content.style.height = view.getComputedStyle(content).height;
+      }
+      const { paddingBottom, overflowY, overflowAnchor, height, boxSizing } = area.style;
+      const tall = area.offsetHeight;
+      room = {
+        own: parseFloat(view.getComputedStyle(area).paddingBottom) || 0,
+        restore: () => Object.assign(area.style, { paddingBottom, overflowY, overflowAnchor, height, boxSizing }),
+      };
+      rooms.set(area, room);
+      // A drawer with nothing to scroll gets to scroll itself.
+      if (area === content) area.style.overflowY = 'auto';
+      // One sized by what's in it would grow instead of scrolling.
+      else Object.assign(area.style, { height: `${tall}px`, boxSizing: 'border-box' });
+      area.style.overflowAnchor = 'none';
+      area.addEventListener('scroll', onScroll, { passive: true });
+    }
+    if (area !== content) {
+      // Only ever more of it, or what's scrolled would be pulled back as the keyboard's height comes in.
+      const now = parseFloat(area.style.paddingBottom) || 0;
+      area.style.paddingBottom = `${Math.max(now, room.own + Math.ceil(amount))}px`;
+      return;
+    }
+    if (!spacer) {
+      const el = content.ownerDocument.createElement('div');
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText = 'position:absolute;top:0;left:0;width:1px;pointer-events:none;visibility:hidden';
+      spacer = { el, base: content.scrollHeight };
+      content.append(el);
+    }
+    const now = parseFloat(spacer.el.style.height) || 0;
+    spacer.el.style.height = `${Math.max(now, spacer.base + Math.ceil(amount))}px`;
+  }
+
+  /** Keeps only the room that's scrolled into, so nothing moves. */
+  function trim(area: HTMLElement) {
+    const room = rooms.get(area);
+    if (!room) return;
+    if (area === content && spacer) {
+      const end = area.scrollTop + area.clientHeight;
+      if (area.scrollTop <= 0) remove(area);
+      else spacer.el.style.height = `${Math.min(parseFloat(spacer.el.style.height), Math.max(end, spacer.base))}px`;
+      return;
+    }
+    const spare = area.scrollHeight - area.clientHeight - area.scrollTop;
+    const left = parseFloat(area.style.paddingBottom) - room.own - spare;
+    if (left < 1 || area.scrollTop <= 0) remove(area);
+    else if (spare > 0) area.style.paddingBottom = `${room.own + left}px`;
+  }
+
+  function remove(area: HTMLElement) {
+    area.removeEventListener('scroll', onScroll);
+    rooms.get(area)?.restore();
+    rooms.delete(area);
+    if (area === content) {
+      spacer?.el.remove();
+      spacer = null;
+    }
+    if (!rooms.size && heldHeight !== null) {
+      content.style.height = heldHeight;
+      heldHeight = null;
+    }
+  }
+
+  return {
+    make,
+    has: (area: HTMLElement) => rooms.has(area),
+    get size() {
+      return rooms.size;
+    },
+    trimAll: () => Array.from(rooms.keys()).forEach(trim),
+    removeAll: () => Array.from(rooms.keys()).forEach(remove),
+  };
+}
+
+/** The scroll area a field is in, within the drawer: the nearest one with something to scroll. */
+function scrollAreaOf(field: HTMLElement, content: HTMLElement, hasRoom: (area: HTMLElement) => boolean) {
+  const view = content.ownerDocument.defaultView!;
+  let area: HTMLElement | null = null;
+  for (let node: HTMLElement | null = field.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(view.getComputedStyle(node).overflowY)) {
+      area = node;
+      // Rather than one with nothing to scroll, like a row that only scrolls sideways.
+      if (hasRoom(node) || node.scrollHeight > node.clientHeight + 1) break;
+    }
+    if (node === content) break;
+  }
+  return area;
+}
+
 export function followKeyboard(content: HTMLElement, direction: DrawerDirection, modal: boolean) {
   const doc = content.ownerDocument;
   const view = doc.defaultView;
@@ -105,17 +213,28 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   const pageX = view.scrollX;
   const pageY = view.scrollY;
   const chromeOnIOS = /CriOS\//.test(view.navigator.userAgent);
-  let layoutHeight = view.innerHeight;
-  let layoutWidth = view.innerWidth;
-  let releaseFrame: ((force?: boolean) => void) | null = null;
-  let releaseDock: (() => void) | null = null;
-  let pendingOverlay = 0;
-  let keyboardSeen = false;
-  let dockKeyboardSeen = false;
-  let resumedField: HTMLElement | null = null;
-  let dismissal = 0;
-  const keyboardResizesLayout = () => chromeOnIOS && !releaseFrame && layoutHeight - view.innerHeight >= MIN_KEYBOARD;
-  const frameHeight = () => (releaseFrame ? layoutHeight : view.innerHeight);
+  /**
+   * What only Chrome on iOS needs. Unlike Safari, it can resize the page for the keyboard, so while
+   * a field is focused the drawer is held in a fixed frame: `releaseFrame` lets go of a long form's,
+   * `releaseDock` of a short drawer docked at the bottom. It can also hide the keyboard, or give the
+   * window focus back, without moving focus off the field.
+   */
+  const chrome = {
+    /** The page's size without the keyboard. */
+    layoutHeight: view.innerHeight,
+    layoutWidth: view.innerWidth,
+    releaseFrame: null as ((force?: boolean) => void) | null,
+    releaseDock: null as (() => void) | null,
+    pendingOverlay: 0,
+    keyboardSeen: false,
+    dockKeyboardSeen: false,
+    /** The field the window's focus came back to. */
+    resumedField: null as HTMLElement | null,
+    dismissal: 0,
+  };
+  const keyboardResizesLayout = () =>
+    chromeOnIOS && !chrome.releaseFrame && chrome.layoutHeight - view.innerHeight >= MIN_KEYBOARD;
+  const frameHeight = () => (chrome.releaseFrame ? chrome.layoutHeight : view.innerHeight);
   /** How much of the screen's bottom the drawer is making way for. */
   let inset = 0;
   let raised = false;
@@ -139,11 +258,9 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   let disguised: (() => void) | null = null;
   /** Where a smooth scroll under way is headed. */
   let goal: { area: HTMLElement; top: number } | null = null;
-  /** Extends what a drawer without a scroll area can scroll, as padding may only squeeze its layout. */
-  let spacer: { el: HTMLElement; base: number } | null = null;
+  const room = roomToScroll(content, () => trimAtRest());
+  /** The field the room was made for. */
   let madeFor: HTMLElement | null = null;
-  const rooms = new Map<HTMLElement, { own: number; restore: () => void }>();
-  let heldHeight: string | null = null;
 
   /* Reading the screen ------------------------------------------------------------------- */
 
@@ -168,108 +285,22 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     return height < MIN_KEYBOARD ? 0 : height;
   };
 
-  const scrollAreaOf = (el: HTMLElement) => {
-    let area: HTMLElement | null = null;
-    for (let node: HTMLElement | null = el.parentElement; node; node = node.parentElement) {
-      if (/auto|scroll/.test(view.getComputedStyle(node).overflowY)) {
-        area = node;
-        // Rather than one with nothing to scroll, like a row that only scrolls sideways.
-        if (rooms.has(node) || node.scrollHeight > node.clientHeight + 1) break;
-      }
-      if (node === content) break;
-    }
-    return area;
-  };
+  const areaOf = (field: HTMLElement) => scrollAreaOf(field, content, room.has);
 
   const reducedMotion = () => view.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /* Room to scroll ----------------------------------------------------------------------- */
-
-  function makeRoom(area: HTMLElement, amount: number) {
-    rooms.forEach((_, other) => other !== area && trimRoom(other));
-    let room = rooms.get(area);
-    madeFor = focused();
-    if (!room) {
-      // Held at its height, so a drawer sized by its content doesn't grow by the room.
-      if (heldHeight === null) {
-        heldHeight = content.style.height;
-        content.style.height = view!.getComputedStyle(content).height;
-      }
-      const { paddingBottom, overflowY, overflowAnchor, height, boxSizing } = area.style;
-      const tall = area.offsetHeight;
-      room = {
-        own: parseFloat(view!.getComputedStyle(area).paddingBottom) || 0,
-        restore: () => Object.assign(area.style, { paddingBottom, overflowY, overflowAnchor, height, boxSizing }),
-      };
-      rooms.set(area, room);
-      // A drawer with nothing to scroll gets to scroll itself.
-      if (area === content) area.style.overflowY = 'auto';
-      // One sized by what's in it would grow instead of scrolling.
-      else Object.assign(area.style, { height: `${tall}px`, boxSizing: 'border-box' });
-      area.style.overflowAnchor = 'none';
-      area.addEventListener('scroll', onAreaScroll, { passive: true });
-    }
-    if (area !== content) {
-      // Only ever more of it, or what's scrolled would be pulled back as the keyboard's height comes in.
-      const now = parseFloat(area.style.paddingBottom) || 0;
-      area.style.paddingBottom = `${Math.max(now, room.own + Math.ceil(amount))}px`;
-      return;
-    }
-    if (!spacer) {
-      const el = doc.createElement('div');
-      el.setAttribute('aria-hidden', 'true');
-      el.style.cssText = 'position:absolute;top:0;left:0;width:1px;pointer-events:none;visibility:hidden';
-      spacer = { el, base: content.scrollHeight };
-      content.append(el);
-    }
-    const now = parseFloat(spacer.el.style.height) || 0;
-    spacer.el.style.height = `${Math.max(now, spacer.base + Math.ceil(amount))}px`;
-  }
-
-  /** Keeps only the room that's scrolled into, so nothing moves. */
-  function trimRoom(area: HTMLElement) {
-    const room = rooms.get(area);
-    if (!room) return;
-    if (area === content && spacer) {
-      const end = area.scrollTop + area.clientHeight;
-      if (area.scrollTop <= 0) removeRoom(area);
-      else spacer.el.style.height = `${Math.min(parseFloat(spacer.el.style.height), Math.max(end, spacer.base))}px`;
-      return;
-    }
-    const spare = area.scrollHeight - area.clientHeight - area.scrollTop;
-    const left = parseFloat(area.style.paddingBottom) - room.own - spare;
-    if (left < 1 || area.scrollTop <= 0) removeRoom(area);
-    else if (spare > 0) area.style.paddingBottom = `${room.own + left}px`;
-  }
-
-  function removeRoom(area: HTMLElement) {
-    area.removeEventListener('scroll', onAreaScroll);
-    rooms.get(area)?.restore();
-    rooms.delete(area);
-    if (area === content) {
-      spacer?.el.remove();
-      spacer = null;
-    }
-    if (!rooms.size && heldHeight !== null) {
-      content.style.height = heldHeight;
-      heldHeight = null;
-    }
-  }
 
   /** Once nothing moves, as giving up room takes a layout and shortens the scroll under the finger. */
   function trimAtRest() {
     view!.clearTimeout(resting);
-    if (inset || (!rooms.size && !releaseFrame)) return;
+    if (inset || (!room.size && !chrome.releaseFrame)) return;
     resting = view!.setTimeout(() => {
-      Array.from(rooms.keys()).forEach(trimRoom);
-      if (releaseFrame && !rooms.size && !focused()) {
-        releaseFrame(true);
-        layoutHeight = view!.innerHeight;
+      room.trimAll();
+      if (chrome.releaseFrame && !room.size && !focused()) {
+        chrome.releaseFrame(true);
+        chrome.layoutHeight = view!.innerHeight;
       }
     }, REST);
   }
-
-  const onAreaScroll = () => trimAtRest();
 
   /* Making way --------------------------------------------------------------------------- */
 
@@ -313,7 +344,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     frame = 0;
     disguised?.();
     const field = focused();
-    if (pendingOverlay && field && !releaseFrame && !keyboardResizesLayout()) return;
+    if (chrome.pendingOverlay && field && !chrome.releaseFrame && !keyboardResizesLayout()) return;
     keepPage();
     let next = field ? covered() || expecting : 0;
     // The drawer's background reaches below it, so one a bit too high looks no different.
@@ -344,7 +375,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     rested = place();
     const spaceAbove = content.getBoundingClientRect().top - settled - viewport!.offsetTop - TOP_GAP;
 
-    let area = scrollAreaOf(field);
+    let area = areaOf(field);
     const rise = direction === 'bottom' && !host.hasAttribute('data-vaul-framed');
     if (area && area !== content && rise && !followsLayout) {
       const available = visible - area.getBoundingClientRect().top + settled + Math.max(0, Math.min(next, spaceAbove));
@@ -360,12 +391,15 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
 
     // Read again, as it only gets there over time when motion isn't reduced.
     const shift = -translateY(view!.getComputedStyle(host).translate) - sliding - lift;
-    if (!area && (rooms.has(content) || field.getBoundingClientRect().bottom + shift > visible - GAP_ABOVE))
+    if (!area && (room.has(content) || field.getBoundingClientRect().bottom + shift > visible - GAP_ABOVE))
       area = content;
     if (!area) return;
 
     const hidden = area.getBoundingClientRect().bottom + shift - visible;
-    if (hidden >= 1 && !followsLayout) makeRoom(area, hidden);
+    if (hidden >= 1 && !followsLayout) {
+      madeFor = field;
+      room.make(area, hidden);
+    }
     // It has nothing to scroll, other than what a drawer clips.
     else if (area === content && !/auto|scroll/.test(view!.getComputedStyle(content).overflowY)) return;
     if (!reveal || handsOff) return;
@@ -375,7 +409,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     const rect = field.getBoundingClientRect();
     const start = Math.max(box.top + shift, viewport!.offsetTop);
     const top = start + Math.min(GAP_ABOVE, Math.max(0, edge - start - rect.height));
-    if ((releaseFrame || isIOS()) && rect.top + shift >= top && rect.bottom + shift <= edge - GAP_ABOVE) {
+    if ((chrome.releaseFrame || isIOS()) && rect.top + shift >= top && rect.bottom + shift <= edge - GAP_ABOVE) {
       if (switchingField) stopScroll();
       return;
     }
@@ -387,7 +421,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     const to = Math.round(Math.min(end, Math.max(0, area.scrollTop + by)));
     // Chromium can commit another smooth-scroll sample after an instant stop.
     // Own the next frame so a drag can cancel it before it moves the field.
-    if (releaseFrame || !isIOS()) {
+    if (chrome.releaseFrame || !isIOS()) {
       if (scrollFrame && goal?.area === area && Math.abs(goal.top - to) <= 1) return;
       if (scrollFrame) view!.cancelAnimationFrame(scrollFrame);
       scrollFrame = 0;
@@ -496,7 +530,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     disguised?.();
     const visible = view!.innerHeight - (covered() || expected() || view!.innerHeight * 0.45);
     const rect = field.getBoundingClientRect();
-    let { top } = (scrollAreaOf(field) ?? content).getBoundingClientRect();
+    let { top } = (areaOf(field) ?? content).getBoundingClientRect();
     // A short drawer is all behind the keyboard until it rises.
     if (top < viewport!.offsetTop || top + rect.height > visible) top = viewport!.offsetTop;
     const by = (top + visible - rect.top - rect.bottom) / 2;
@@ -560,15 +594,15 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       handsOff = false;
       // Chrome can return focus to the page without opening the keyboard. Give the
       // next tap a real focus change instead of treating it as caret placement.
-      if (resumedField === field) content.focus({ preventScroll: true });
-      else if (chromeOnIOS ? releaseDock || !keyboardSeen : !expected()) return;
+      if (chrome.resumedField === field) content.focus({ preventScroll: true });
+      else if (chromeOnIOS ? chrome.releaseDock || !chrome.keyboardSeen : !expected()) return;
     }
 
     // A hidden keyboard can leave the old field active. Chrome still needs
     // the trusted click to reopen it when tapping a different field.
     const nativeTap =
       chromeOnIOS &&
-      (dockKeyboardSeen || keyboardSeen || !doc.hasFocus()) &&
+      (chrome.dockKeyboardSeen || chrome.keyboardSeen || !doc.hasFocus()) &&
       target === field &&
       !covered() &&
       !keyboardResizesLayout();
@@ -589,7 +623,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   /* Listening ------------------------------------------------------------------------------ */
 
   function onPress(event: Event) {
-    view!.clearTimeout(dismissal);
+    view!.clearTimeout(chrome.dismissal);
     stopScroll();
     pressed = event.composedPath();
   }
@@ -601,7 +635,8 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   };
 
   function holdFormFrame(field: HTMLElement) {
-    if (!chromeOnIOS || releaseFrame || releaseDock || keyboardResizesLayout() || direction !== 'bottom') return;
+    if (!chromeOnIOS || chrome.releaseFrame || chrome.releaseDock || keyboardResizesLayout() || direction !== 'bottom')
+      return;
     const container = viewportOf(content);
     if (!container) return;
     if (
@@ -613,25 +648,25 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       const { height } = container.style;
       container.style.height = view!.getComputedStyle(container).height;
       container.dataset.vaulKeyboardFrame = 'bottom';
-      releaseDock = () => {
-        view!.clearTimeout(dismissal);
+      chrome.releaseDock = () => {
+        view!.clearTimeout(chrome.dismissal);
         delete container.dataset.vaulKeyboardFrame;
         container.style.height = height;
-        releaseDock = null;
+        chrome.releaseDock = null;
       };
       return;
     }
-    const area = scrollAreaOf(field);
+    const area = areaOf(field);
     if (!area || area.clientHeight < view!.innerHeight * 0.6) return;
-    layoutHeight = view!.innerHeight;
+    chrome.layoutHeight = view!.innerHeight;
     const height = container.style.height;
     container.style.height = view!.getComputedStyle(container).height;
     container.dataset.vaulKeyboardFrame = 'top';
-    releaseFrame = (force = false) => {
-      if (!force && (view!.innerHeight < layoutHeight - 1 || focused())) return;
+    chrome.releaseFrame = (force = false) => {
+      if (!force && (view!.innerHeight < chrome.layoutHeight - 1 || focused())) return;
       delete container.dataset.vaulKeyboardFrame;
       container.style.height = height;
-      releaseFrame = null;
+      chrome.releaseFrame = null;
     };
   }
 
@@ -639,7 +674,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     handsOff = false;
     const field = focused();
     if (field) holdFormFrame(field);
-    switchingField = !!field && !!releaseFrame && !!covered();
+    switchingField = !!field && !!chrome.releaseFrame && !!covered();
     if (field && !covered() && !inset) {
       // Focus moved by script may not open the keyboard; a press on the field or its label does.
       const labels = Array.from((field as HTMLInputElement).labels ?? []);
@@ -661,13 +696,13 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   }
 
   function onFocusOut(event: FocusEvent) {
-    resumedField = null;
+    chrome.resumedField = null;
     if (!isField(event.relatedTarget) || !owns(event.relatedTarget)) {
-      keyboardSeen = false;
+      chrome.keyboardSeen = false;
       view!.clearTimeout(waiting);
       expecting = 0;
-      releaseFrame?.();
-      if (!keyboardResizesLayout()) releaseDock?.();
+      chrome.releaseFrame?.();
+      if (!keyboardResizesLayout()) chrome.releaseDock?.();
     }
     // The keyboard's own next and previous buttons focus a field with a scroll.
     // iOS can retarget a tap just outside an input from its wrapper to the
@@ -685,26 +720,26 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   }
 
   function finishDockDismissal() {
-    view!.clearTimeout(dismissal);
+    view!.clearTimeout(chrome.dismissal);
     if (
-      (!keyboardSeen && !!focused()) ||
+      (!chrome.keyboardSeen && !!focused()) ||
       viewport!.scale > 1.01 ||
       viewport!.offsetTop ||
-      layoutHeight - Math.min(view!.innerHeight, viewport!.height) >= MIN_KEYBOARD
+      chrome.layoutHeight - Math.min(view!.innerHeight, viewport!.height) >= MIN_KEYBOARD
     )
       return;
     const field = focused();
     // The toolbar can pause short of its final height. Releasing the fixed
     // frame there changes the overlay's scroll timeline mid-dismissal.
-    dismissal = view!.setTimeout(
+    chrome.dismissal = view!.setTimeout(
       () => {
         if (field !== focused() || touch || covered() || keyboardResizesLayout()) return;
-        dockKeyboardSeen = true;
-        layoutHeight = view!.innerHeight;
+        chrome.dockKeyboardSeen = true;
+        chrome.layoutHeight = view!.innerHeight;
         if (field) content.focus({ preventScroll: true });
-        else releaseDock?.();
+        else chrome.releaseDock?.();
       },
-      Math.abs(layoutHeight - view!.innerHeight) <= 1 ? 80 : 350,
+      Math.abs(chrome.layoutHeight - view!.innerHeight) <= 1 ? 80 : 350,
     );
   }
 
@@ -713,20 +748,20 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     const now = focused() ? covered() : 0;
     const height = Math.round(viewport!.height);
     if (chromeOnIOS) {
-      if (focused() && viewport!.scale <= 1.01 && layoutHeight - height >= MIN_KEYBOARD) {
-        keyboardSeen = true;
-        resumedField = null;
+      if (focused() && viewport!.scale <= 1.01 && chrome.layoutHeight - height >= MIN_KEYBOARD) {
+        chrome.keyboardSeen = true;
+        chrome.resumedField = null;
       }
-      view!.clearTimeout(pendingOverlay);
-      pendingOverlay = 0;
-      if (releaseDock) finishDockDismissal();
-      if (releaseDock && keyboardResizesLayout() && !inset) return;
-      if (releaseFrame && height > reported && !switchingField) stopScroll();
+      view!.clearTimeout(chrome.pendingOverlay);
+      chrome.pendingOverlay = 0;
+      if (chrome.releaseDock) finishDockDismissal();
+      if (chrome.releaseDock && keyboardResizesLayout() && !inset) return;
+      if (chrome.releaseFrame && height > reported && !switchingField) stopScroll();
       // Docked drawers already have a fixed snap range. Move on the first
       // keyboard report, then hand off to layout if Chrome resizes the page.
-      if (!releaseFrame && !releaseDock && now && !inset) {
-        pendingOverlay = view!.setTimeout(() => {
-          pendingOverlay = 0;
+      if (!chrome.releaseFrame && !chrome.releaseDock && now && !inset) {
+        chrome.pendingOverlay = view!.setTimeout(() => {
+          chrome.pendingOverlay = 0;
           schedule();
         }, CHECK_EVERY);
       }
@@ -737,46 +772,49 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       view!.clearTimeout(waiting);
     }
     // Panning the page isn't the keyboard moving.
-    schedule(releaseFrame && !switchingField ? height < reported : height !== reported);
+    schedule(chrome.releaseFrame && !switchingField ? height < reported : height !== reported);
     reported = height;
   }
 
   function onLayoutResize() {
-    if (layoutWidth !== view!.innerWidth) {
-      keyboardSeen = false;
-      dockKeyboardSeen = false;
-      layoutWidth = view!.innerWidth;
-      layoutHeight = view!.innerHeight;
+    if (chrome.layoutWidth !== view!.innerWidth) {
+      chrome.keyboardSeen = false;
+      chrome.dockKeyboardSeen = false;
+      chrome.layoutWidth = view!.innerWidth;
+      chrome.layoutHeight = view!.innerHeight;
       stopScroll();
-      releaseFrame?.(true);
-      releaseDock?.();
-      Array.from(rooms.keys()).forEach(removeRoom);
+      chrome.releaseFrame?.(true);
+      chrome.releaseDock?.();
+      room.removeAll();
       inset = 0;
       raised = false;
       schedule();
       return;
     }
-    if (releaseDock) {
-      if (keyboardResizesLayout() && focused()) keyboardSeen = true;
+    if (chrome.releaseDock) {
+      if (keyboardResizesLayout() && focused()) chrome.keyboardSeen = true;
       finishDockDismissal();
-      if (view!.innerHeight < content.offsetHeight + TOP_GAP || (!focused() && view!.innerHeight >= layoutHeight - 1)) {
-        releaseDock();
+      if (
+        view!.innerHeight < content.offsetHeight + TOP_GAP ||
+        (!focused() && view!.innerHeight >= chrome.layoutHeight - 1)
+      ) {
+        chrome.releaseDock();
       } else if (!inset) {
-        view!.clearTimeout(pendingOverlay);
-        pendingOverlay = 0;
+        view!.clearTimeout(chrome.pendingOverlay);
+        chrome.pendingOverlay = 0;
         return;
       }
     }
-    releaseFrame?.();
-    if (releaseFrame) {
+    chrome.releaseFrame?.();
+    if (chrome.releaseFrame) {
       trimAtRest();
       return;
     }
     if (keyboardResizesLayout()) {
-      view!.clearTimeout(pendingOverlay);
-      pendingOverlay = 0;
+      view!.clearTimeout(chrome.pendingOverlay);
+      chrome.pendingOverlay = 0;
     }
-    if (!focused()) layoutHeight = view!.innerHeight;
+    if (!focused()) chrome.layoutHeight = view!.innerHeight;
     else schedule();
   }
 
@@ -785,7 +823,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     if (
       event.target === view &&
       chromeOnIOS &&
-      (releaseDock || releaseFrame) &&
+      (chrome.releaseDock || chrome.releaseFrame) &&
       !covered() &&
       !keyboardResizesLayout() &&
       viewport!.scale <= 1.01
@@ -794,7 +832,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
       if (field) {
         // Window focus precedes a second field focus with no focusin. Restore at
         // the field itself so Chrome can hit-test the native click in this task.
-        resumedField = field;
+        chrome.resumedField = field;
         disguise(field, true);
         schedule(false);
       }
@@ -807,8 +845,8 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   // mouse action pans the page to the old field position before the keyboard
   // resizes it. Reaffirm focus in the trusted event without blurring the field.
   function onMouseDown(event: MouseEvent) {
-    const field = resumedField;
-    resumedField = null;
+    const field = chrome.resumedField;
+    chrome.resumedField = null;
     if (!field || event.target !== field || focused() !== field || event.defaultPrevented || covered()) return;
     event.preventDefault();
     disguise(field);
@@ -857,7 +895,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   mover?.observe(content, { attributes: true, attributeFilter: ['style'] });
   // A form that's replaced, by its success message say, takes the room along.
   const swapped = () => {
-    if (rooms.size && madeFor && !madeFor.isConnected) Array.from(rooms.keys()).forEach(removeRoom);
+    if (room.size && madeFor && !madeFor.isConnected) room.removeAll();
   };
   const swaps = typeof MutationObserver === 'undefined' ? null : new MutationObserver(swapped);
   swaps?.observe(content, { childList: true, subtree: true });
@@ -885,8 +923,8 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     viewport.removeEventListener('resize', onViewport, true);
     viewport.removeEventListener('scroll', onViewport, true);
     view.clearTimeout(waiting);
-    view.clearTimeout(dismissal);
-    view.clearTimeout(pendingOverlay);
+    view.clearTimeout(chrome.dismissal);
+    view.clearTimeout(chrome.pendingOverlay);
     view.clearTimeout(checking);
     view.clearTimeout(resting);
     view.cancelAnimationFrame(frame);
@@ -896,12 +934,12 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     if (host?.style.translate && !reducedMotion()) content.animate?.(null, MOTION);
     raise(0);
     const clear = () => {
-      releaseFrame?.(true);
-      releaseDock?.();
+      chrome.releaseFrame?.(true);
+      chrome.releaseDock?.();
       view.clearTimeout(timer);
       leaving.delete(content);
       slide?.cancel();
-      Array.from(rooms.keys()).forEach(removeRoom);
+      room.removeAll();
     };
     const timer = view.setTimeout(clear, 600);
     leaving.set(content, clear);
