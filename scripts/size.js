@@ -38,8 +38,9 @@ async function oneFile() {
 }
 
 /**
- * With code splitting: every chunk, and what loads before a drawer opens, which is the entry and
- * what it imports statically. (esbuild marks the targets of dynamic imports as entry points too.)
+ * With code splitting: every chunk, and the entry with what it imports statically, leaving out the
+ * chunks Vaul loads itself: the native-scroll one only on phones, the other at idle on any page.
+ * (esbuild marks the targets of dynamic imports as entry points too.)
  */
 function splitSizes(result) {
   const outputs = Object.entries(result.metafile.outputs).map(([path, meta]) => [basename(path), meta]);
@@ -72,6 +73,7 @@ async function own() {
 async function bySource() {
   const result = await build({
     ...shared,
+    absWorkingDir: root,
     alias: {},
     entryPoints: [join(root, 'src/index.ts')],
     external: [...REACT, '@ui-sdk/*'],
@@ -106,9 +108,9 @@ try {
     console.log(`${''.padEnd(44)}${'min'.padStart(9)}${'gzip'.padStart(9)}`);
     row('With UI SDK, one file', results.oneFile);
     row('With UI SDK, code split, all chunks', results.split.total);
-    row('With UI SDK, code split, loaded before open', results.split.eager);
+    row('With UI SDK, code split, without lazy chunks', results.split.eager);
     row("Vaul's own code and CSS", results.own.total);
-    row("Vaul's own, loaded before open", results.own.eager);
+    row("Vaul's own, without lazy chunks", results.own.eager);
     console.log('\nBy source file, minified:');
     for (const [file, bytes] of Object.entries(results.bySource)) console.log(`  ${file.padEnd(42)}${kb(bytes)}`);
   }

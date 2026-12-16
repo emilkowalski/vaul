@@ -35,6 +35,12 @@ if (!args.includes('--no-build')) {
   execFileSync('pnpm', ['exec', 'next', 'build'], { cwd: app, env, stdio: ['ignore', 'ignore', 'inherit'] });
 }
 
+// A server left on the port, like one from an interrupted run, would be measured instead.
+const base = `http://localhost:${PORT}`;
+if (await fetch(base, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) {
+  throw new Error(`Something is already serving on port ${PORT}. Stop it, or pass --port.`);
+}
+
 // Run next in its own process group so the whole tree (pnpm, next, next-server) can be stopped at the end.
 const server = spawn('pnpm', ['exec', 'next', 'start', '-p', String(PORT)], { cwd: app, env, stdio: 'ignore', detached: true });
 const stopServer = () => {
@@ -43,7 +49,7 @@ const stopServer = () => {
   } catch {}
 };
 process.on('exit', stopServer);
-const base = `http://localhost:${PORT}`;
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
 for (let tries = 0; ; tries++) {
   try {
     if ((await fetch(base, { signal: AbortSignal.timeout(2000) })).ok) break;
@@ -212,18 +218,23 @@ async function drag(page, cdp) {
 /** A flick down: 300px in about 100ms. Measured until the drawer is gone. */
 async function swipeClose(page, cdp) {
   const from = await handleCenter(page);
-  return measure(page, cdp, async () => {
+  const result = await measure(page, cdp, async () => {
     await mouseDrag(cdp, from, line(from, 300, 6));
     // Under heavy load a flick can occasionally fall short and spring back. That's counted rather
-    // than failing the whole run, and the drawer is closed some other way for the next run.
+    // than failing the whole run, and the drawer is closed some other way, unmeasured, for the next run.
     const closed = await page
       .getByTestId('content')
       .waitFor({ state: 'detached', timeout: 5_000 })
       .then(() => 1, () => 0);
-    if (!closed) await page.keyboard.press('Escape');
-    await settle(page);
+    if (closed) await settle(page);
     return { closed };
   });
+  if (!result.closed) {
+    await page.keyboard.press('Escape');
+    await page.getByTestId('content').waitFor({ state: 'detached' });
+    await settle(page);
+  }
+  return result;
 }
 
 /** A trusted touch flick on a phone, where the drawer moves by native scrolling. */
@@ -249,10 +260,14 @@ async function touchSwipeClose(page, cdp) {
 }
 
 /** Mounts the page's closed drawers, then resizes the window and moves the pointer over the page. */
-async function closedDrawers(page, cdp) {
+async function closedDrawers(page, cdp, count) {
   const mount = await measure(page, cdp, async () => {
     await page.click('#mount');
-    await page.waitForFunction(() => document.querySelectorAll('[data-slot="drawer-trigger"]').length > 0);
+    // The header's own drawer has a trigger too.
+    await page.waitForFunction(
+      (count) => document.querySelectorAll('[data-slot="drawer-trigger"]').length > count,
+      count,
+    );
     await settle(page);
   });
   const size = page.viewportSize();
@@ -328,7 +343,7 @@ const scenarios = [
     name: '300 closed drawers',
     async run() {
       const { context, page, cdp } = await newPage(DESKTOP, '?closed=300');
-      const results = await closedDrawers(page, cdp);
+      const results = await closedDrawers(page, cdp, 300);
       results['open beside them'] = await open(page, cdp);
       await context.close();
       return results;
