@@ -13,8 +13,6 @@ import { useIsomorphicLayoutEffect } from './utils';
 
 type Options = {
   content: React.RefObject<HTMLElement | null>;
-  /** The content element as rendered, which outlives `content` for a handler run after removal. */
-  element: HTMLElement | null;
   open: boolean;
   autoFocus: boolean;
   modal: boolean | 'trap-focus';
@@ -26,7 +24,6 @@ type Options = {
 
 export function useFocus<Initial, Final>({
   content,
-  element,
   open,
   autoFocus,
   modal,
@@ -75,9 +72,11 @@ export function useFocus<Initial, Final>({
   const wasOpen = React.useRef(false);
   // What had focus before opening, for drawers opened without a `Drawer.Trigger`.
   const focusedBefore = React.useRef<HTMLElement | null>(null);
-  // The last content element, for a handler run after it was removed.
+  // The last content element, for a handler run after it was removed. `trackContent` is its ref.
   const lastContent = React.useRef<HTMLElement | null>(null);
-  if (element) lastContent.current = element;
+  const trackContent = React.useCallback((el: HTMLElement | null) => {
+    if (el) lastContent.current = el;
+  }, []);
 
   useIsomorphicLayoutEffect(() => {
     const closing = wasOpen.current && !open;
@@ -124,6 +123,7 @@ export function useFocus<Initial, Final>({
   }, []);
 
   return {
+    trackContent,
     initialFocus: resolvedInitialFocus,
     finalFocus: finalFocus ?? (onCloseAutoFocus ? ('none' as const) : keepNextDialog),
   };

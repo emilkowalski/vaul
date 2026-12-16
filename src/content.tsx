@@ -61,6 +61,11 @@ const springContent = (el: HTMLElement | null) => {
   if (el) return retainSpringKeyframes(el, 'translate', mixTranslate(el));
 };
 
+/**
+ * `Drawer.Content` hands UI SDK its options and stays light, since a page can hold many closed
+ * drawers. What the open drawer needs is in `ContentElement`, which UI SDK renders only while the
+ * drawer is on screen (or kept mounted).
+ */
 export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function Content(
   {
     asChild,
@@ -87,25 +92,128 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     autoFocus,
     container,
     dismissHandlers,
-    drag,
     open,
-    overlayRef,
     modal,
     dismissible,
     sideways,
   } = useDrawerContext('Content');
   const portal = React.useContext(PortalContext);
+  const parents = React.useContext(ParentsContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
-  // The element comes and goes as the drawer opens and closes, so effects follow it in state.
-  const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
-  // Stable, so a callback ref isn't detached and reattached on every render.
-  const composedRef = React.useMemo(
-    () => composeRefs<HTMLDivElement>(ref, contentRef, setContentElement, sideways ? undefined : springContent),
-    [ref, sideways],
+  // With a sideways drawer, UI SDK's sheet is the element around the content that turns it.
+  const axisRef = React.useRef<HTMLDivElement>(null);
+  const ancestry = React.useMemo(() => [sideways ? axisRef : contentRef, ...parents], [sideways, parents]);
+  const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
+
+  Object.assign(dismissHandlers.current, { onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside });
+
+  const focus = useFocus({
+    content: contentRef,
+    open,
+    autoFocus,
+    modal,
+    initialFocus,
+    finalFocus,
+    onOpenAutoFocus,
+    onCloseAutoFocus,
+  });
+
+  const staysMounted = keepMounted ?? (!!forceMount || portal.forceMount);
+  const render = renderWith('div', element, stateAttribute, slotOf(props));
+  return (
+    <DrawerContent
+      data-vaul-drawer=""
+      data-vaul-drawer-direction={direction}
+      data-vaul-snap-points={snapPoints && snapPoints.length > 0 ? 'true' : 'false'}
+      data-vaul-custom-container={container ? 'true' : 'false'}
+      data-vaul-non-dismissible={dismissible ? undefined : ''}
+      data-vaul-handle-only={handleOnly ? '' : undefined}
+      data-vaul-delayed-snap-points="false"
+      data-vaul-animate="true"
+      {...props}
+      style={style}
+      container={container}
+      keepMounted={staysMounted}
+      initialFocus={focus.initialFocus}
+      finalFocus={focus.finalFocus}
+      render={(part: ElementProps, state: DrawerContentState) => (
+        <ContentElement
+          part={part}
+          state={state}
+          render={render}
+          forwardedRef={ref}
+          contentRef={contentRef}
+          axisRef={axisRef}
+          trackContent={focus.trackContent}
+          inlineStyle={style}
+          retained={staysMounted}
+        />
+      )}
+    >
+      <ParentsContext.Provider value={ancestry}>{content}</ParentsContext.Provider>
+    </DrawerContent>
   );
-  // A side drawer still lays out in screen coordinates. Give the SDK a
-  // sheet whose local height is the drawer's physical width, including
-  // when responsive styles change that width during rotation.
+});
+
+type ElementProps = React.HTMLAttributes<HTMLDivElement> & { ref?: React.Ref<HTMLDivElement> };
+
+type ContentElementProps = {
+  /** The props UI SDK renders the content with, its ref among them. */
+  part: ElementProps;
+  state: DrawerContentState;
+  render: (props: ElementProps, state: DrawerContentState) => React.ReactElement;
+  forwardedRef: React.ForwardedRef<HTMLDivElement>;
+  contentRef: React.RefObject<HTMLDivElement | null>;
+  axisRef: React.RefObject<HTMLDivElement | null>;
+  trackContent: (el: HTMLElement | null) => void;
+  inlineStyle: React.CSSProperties | undefined;
+  /** Whether the content stays mounted while closed. */
+  retained: boolean;
+};
+
+/**
+ * The drawer's element while it's on screen, and everything that follows it: the keyboard, the
+ * insets it keeps, its container, the stack of drawers it's part of, and how it lets go.
+ * The order of the effects matters; each says what it has to come after.
+ */
+function ContentElement({
+  part,
+  state,
+  render,
+  forwardedRef,
+  contentRef,
+  axisRef,
+  trackContent,
+  inlineStyle,
+  retained,
+}: ContentElementProps) {
+  const { direction, handleOnly, container, dismissHandlers, drag, open, overlayRef, modal, dismissible, sideways } =
+    useDrawerContext('Content');
+  const parents = React.useContext(ParentsContext);
+  // Effects follow the element in state, since it can be replaced, as with `asChild`.
+  const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
+  // Stable, so a callback ref isn't detached and reattached on every render. Vaul's come before UI
+  // SDK's, which starts the opening animation as it binds.
+  const ownRef = React.useMemo(
+    () =>
+      composeRefs<HTMLDivElement>(
+        forwardedRef,
+        contentRef,
+        setContentElement,
+        trackContent,
+        sideways ? undefined : springContent,
+      ),
+    [forwardedRef, contentRef, trackContent, sideways],
+  );
+  const axisOwnRef = React.useMemo(() => composeRefs<HTMLDivElement>(axisRef, springContent), [axisRef]);
+  const outerRef = React.useMemo(
+    () => composeRefs<HTMLDivElement>(sideways ? axisOwnRef : ownRef, part.ref),
+    [sideways, axisOwnRef, ownRef, part.ref],
+  );
+
+  // A side drawer moved by native scrolling still lays out in screen coordinates. UI SDK's sheet
+  // gets a height along its turned axis that's the drawer's width, including when responsive
+  // styles change that width as the phone turns.
   const sheet = sideways ? contentElement?.closest<HTMLElement>('[data-vaul-axis]') : contentElement;
   useIsomorphicLayoutEffect(() => {
     if (!sideways || !contentElement || !sheet) return;
@@ -118,10 +226,6 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     observer.observe(contentElement);
     return () => observer.disconnect();
   }, [sideways, contentElement, sheet]);
-  const crossSize = useWindowDimension(direction === 'left' || direction === 'right' ? 'height' : 'width');
-  const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
-
-  Object.assign(dismissHandlers.current, { onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside });
 
   React.useEffect(retainDragGate, []);
   useHandleOnly(contentElement, handleOnly);
@@ -134,9 +238,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) adoptDrawerStyles(root);
   }, [contentElement]);
 
+  // Framed before insets are measured, so a percentage inset resolves against the container.
   useIsomorphicLayoutEffect(() => {
-    // Framed before insets are measured, so a percentage inset resolves against the container.
-    // A shadow root's box is its host's.
     const box = boxOf(container);
     if (!(box instanceof HTMLElement) || !contentElement) return;
     const framesContent = wantsContainerBox(contentElement);
@@ -149,15 +252,8 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     });
   }, [container, contentElement, overlayRef]);
 
-  const parents = React.useContext(ParentsContext);
-  // Stack animations and native scroll timelines belong to the SDK sheet.
-  // On iOS the visible side panel is a descendant of that sheet.
-  const axisRef = React.useRef<HTMLDivElement>(null);
-  const axisSpringRef = React.useMemo(() => composeRefs<HTMLDivElement>(axisRef, springContent), []);
-  const ancestry = React.useMemo(() => [sideways ? axisRef : contentRef, ...parents], [sideways, parents]);
-
-  // Only the front drawer should drive the stack. Between its entrance spring
-  // and its scroll timeline, an older timeline can otherwise win for one frame.
+  // Only the front drawer should drive the stack. Between its entrance spring and its scroll
+  // timeline, an older drawer's timeline can otherwise win for one frame.
   useIsomorphicLayoutEffect(() => {
     if (!open || parents.length < 2) return;
     const restore: Array<() => void> = [];
@@ -235,17 +331,15 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     };
   }, [contentElement, open]);
 
-  const inlineStyle = React.useRef(style);
-  inlineStyle.current = style;
-
-  const staysMounted = keepMounted ?? (!!forceMount || portal.forceMount);
+  const inlineStyleRef = React.useRef(inlineStyle);
+  inlineStyleRef.current = inlineStyle;
   // Only a retained drawer needs measuring again when reopened. Recreating the
   // measurement clone at release forces layout on the first frame of the exit.
-  const retainedOpen = staysMounted && open;
+  const retainedOpen = retained && open;
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
-    let restore = keepInsets(contentElement, direction, inlineStyle.current);
+    let restore = keepInsets(contentElement, direction, inlineStyleRef.current);
     if (!restore) return;
     // Measured again on resize, for responsive offsets like `md:right-8`.
     let frame = 0;
@@ -254,7 +348,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       if (contentElement.parentElement?.hasAttribute('data-vaul-keyboard-frame')) return;
       frame = requestAnimationFrame(() => {
         restore?.();
-        restore = keepInsets(contentElement, direction, inlineStyle.current);
+        restore = keepInsets(contentElement, direction, inlineStyleRef.current);
       });
     };
     window.addEventListener('resize', onResize);
@@ -271,56 +365,22 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     };
   }, [contentElement, direction, retainedOpen, container]);
 
-  const { initialFocus: resolvedInitialFocus, finalFocus: resolvedFinalFocus } = useFocus({
-    content: contentRef,
-    element: contentElement,
-    open,
-    autoFocus,
-    modal,
-    initialFocus,
-    finalFocus,
-    onOpenAutoFocus,
-    onCloseAutoFocus,
-  });
+  // How much smaller a drawer gets per drawer stacked above it, as in v1. The app's own style wins.
+  const crossSize = useWindowDimension(direction === 'left' || direction === 'right' ? 'height' : 'width');
+  const style = {
+    '--vaul-nested-scale-step': crossSize ? NESTED_DISPLACEMENT / crossSize : 0,
+    ...part.style,
+  } as React.CSSProperties;
 
-  const render = renderWith('div', element, stateAttribute, slotOf(props));
+  if (!sideways) return render({ ...part, style, ref: outerRef }, state);
   return (
-    <DrawerContent
-      data-vaul-drawer=""
-      data-vaul-drawer-direction={direction}
-      data-vaul-snap-points={snapPoints && snapPoints.length > 0 ? 'true' : 'false'}
-      data-vaul-custom-container={container ? 'true' : 'false'}
-      data-vaul-non-dismissible={dismissible ? undefined : ''}
-      data-vaul-handle-only={handleOnly ? '' : undefined}
-      data-vaul-delayed-snap-points="false"
-      data-vaul-animate="true"
-      {...props}
-      ref={sideways ? axisSpringRef : composedRef}
-      style={(state: DrawerContentState) => ({
-        // How much smaller a drawer gets per drawer stacked above it, as in v1.
-        ...({ '--vaul-nested-scale-step': crossSize ? NESTED_DISPLACEMENT / crossSize : 0 } as React.CSSProperties),
-        ...style,
-      })}
-      container={container}
-      keepMounted={staysMounted}
-      initialFocus={resolvedInitialFocus}
-      finalFocus={resolvedFinalFocus}
-      render={
-        sideways
-          ? (part, state) => (
-              <div ref={part.ref} data-vaul-axis={direction}>
-                <div data-vaul-upright="">
-                  {render({ ...part, ref: composedRef, 'data-driver': 'scroll-snap' }, state)}
-                </div>
-              </div>
-            )
-          : render
-      }
-    >
-      <ParentsContext.Provider value={ancestry}>{content}</ParentsContext.Provider>
-    </DrawerContent>
+    <div ref={outerRef} data-vaul-axis={direction}>
+      <div data-vaul-upright="">
+        {render({ ...part, style, ref: ownRef, 'data-driver': 'scroll-snap' } as ElementProps, state)}
+      </div>
+    </div>
   );
-});
+}
 
 function holdExit(
   content: HTMLElement,
