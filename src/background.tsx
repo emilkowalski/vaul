@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { DrawerOutlet } from '@ui-sdk/react/drawer';
 import { BORDER_RADIUS, NESTED_DISPLACEMENT, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
-import { isIOS } from './keyboard';
+import { isIOS } from './dom';
 import { retainSpringKeyframes } from './spring-keyframes';
 import type { DrawerDirection } from './types';
 import { useIsomorphicLayoutEffect, useWindowDimension } from './utils';

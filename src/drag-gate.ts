@@ -1,4 +1,4 @@
-import { closestInPath } from './events';
+import { closestInPath } from './dom';
 
 /**
  * UI SDK decides whether a press can drag the drawer from `closest('[data-drawer-no-drag]')`

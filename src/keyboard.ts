@@ -1,3 +1,4 @@
+import { isIOS, viewportOf } from './dom';
 import type { DrawerDirection } from './types';
 
 /**
@@ -79,9 +80,6 @@ const kindOf = (field: HTMLElement | null) =>
 
 /** Where an element's `translate` has it, as opposed to where the layout puts it. */
 const translateY = (value: string) => parseFloat(value.split(' ')[1] ?? '') || 0;
-
-export const isIOS = () =>
-  /iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 /**
  * Chrome calls the visual viewport's listeners in the order they were added, capturing or not, so
@@ -321,7 +319,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
     // The drawer's background reaches below it, so one a bit too high looks no different.
     if (next && next < inset && next >= inset - SLACK) next = inset;
 
-    host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+    host = viewportOf(content);
     if (!host) return;
     const followsLayout = keyboardResizesLayout();
     const started = !inset && !followsLayout;
@@ -604,7 +602,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
 
   function holdFormFrame(field: HTMLElement) {
     if (!chromeOnIOS || releaseFrame || releaseDock || keyboardResizesLayout() || direction !== 'bottom') return;
-    const container = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+    const container = viewportOf(content);
     if (!container) return;
     if (
       content.dataset.driver === 'scroll-snap' &&
@@ -849,7 +847,7 @@ export function followKeyboard(content: HTMLElement, direction: DrawerDirection,
   };
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(realign);
   observer?.observe(content);
-  const viewportElement = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const viewportElement = viewportOf(content);
   const onRest = () => {
     if (inset) schedule(place() !== rested);
   };
@@ -915,7 +913,7 @@ export function capHeight(content: HTMLElement, direction: DrawerDirection) {
   if (direction !== 'bottom' && direction !== 'top') return () => {};
   const { maxHeight, minHeight, overflowY } = content.style;
   const fit = () => {
-    const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+    const host = viewportOf(content);
     if (!host || content.style.maxHeight !== maxHeight) return;
     // The scroll-snap driver's host reaches below the screen by its padding.
     let available = host.clientHeight - (parseFloat(getComputedStyle(host).paddingBottom) || 0);

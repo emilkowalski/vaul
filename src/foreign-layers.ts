@@ -1,5 +1,5 @@
 import { bindPersistentLayer } from '@ui-sdk/core';
-import { closestInPath } from './events';
+import { closestInPath } from './dom';
 
 /**
  * Drawers live in the browser's top layer, above everything with a z-index. Popups from other

@@ -2,6 +2,11 @@ import * as React from 'react';
 
 type AnyProps = Record<string, any>;
 
+export type AsChild = { asChild?: boolean };
+
+/** The `data-slot` a design system passed, like shadcn/ui's, which wins over UI SDK's own. */
+export const slotOf = (props: object) => (props as { 'data-slot'?: string })['data-slot'];
+
 function setRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
   if (typeof ref === 'function') {
     return ref(value);

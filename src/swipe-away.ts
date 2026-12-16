@@ -1,3 +1,5 @@
+import { viewportOf } from './dom';
+
 /** How far below the screen UI SDK's scroll-snap driver parks a closed drawer, in px. */
 const PARKED = 120;
 /** How far UI SDK's scroll-snap driver lets a drawer scroll past its open position. */
@@ -40,7 +42,7 @@ export function nativeDragProgress(host: HTMLElement, content: HTMLElement) {
  * the next swipe up pulls it back from below the screen.
  */
 export function closeOutOfSight(content: HTMLElement) {
-  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const host = viewportOf(content);
   const view = host?.ownerDocument.defaultView;
   if (!host || !view) return () => {};
 
@@ -110,7 +112,7 @@ export function closeOutOfSight(content: HTMLElement) {
  * it's set to rise from the screen's edge rather than from below it (see `mixTranslate`).
  */
 export function catchInPlace(content: HTMLElement) {
-  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const host = viewportOf(content);
   const view = host?.ownerDocument.defaultView;
   if (!host || !view) return () => {};
 
@@ -148,7 +150,7 @@ export function catchInPlace(content: HTMLElement) {
  * non-dismissible drawers the browser's elastic overscroll.
  */
 export function endAtOpen(content: HTMLElement) {
-  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const host = viewportOf(content);
   if (!host || typeof MutationObserver === 'undefined') return;
   const view = host.ownerDocument.defaultView!;
   const trimmed = new WeakSet<HTMLElement>();
@@ -231,7 +233,7 @@ function staysPut(target: EventTarget | null, content: HTMLElement, horizontal: 
  * and only from there does the stretch take over, so the two never move the drawer at once.
  */
 export function stretchPastOpen(content: HTMLElement) {
-  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const host = viewportOf(content);
   const view = host?.ownerDocument.defaultView;
   if (!host || !view) return;
 
@@ -306,7 +308,7 @@ export function stretchPastOpen(content: HTMLElement) {
  * inside gestures are handled by the sheet itself.
  */
 export function guardOutsideDrag(content: HTMLElement) {
-  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const host = viewportOf(content);
   if (!host) return;
   const block = (event: TouchEvent) => {
     if (event.cancelable && event.touches.length === 1) event.preventDefault();
