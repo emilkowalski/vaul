@@ -52,9 +52,8 @@ export type PortalProps = {
  */
 export function Portal({ children, container, forceMount }: PortalProps) {
   const { setPortalContainer, container: rootContainer } = useDrawerContext('Portal');
-  const [mounted, setMounted] = React.useState(false);
+  const mounted = useIsClient();
 
-  useIsomorphicLayoutEffect(() => setMounted(true), []);
   useIsomorphicLayoutEffect(() => {
     if (container === undefined) return;
     setPortalContainer(container);
@@ -68,6 +67,16 @@ export function Portal({ children, container, forceMount }: PortalProps) {
   if (!mounted) return null;
   return createPortal(content, document.body);
 }
+
+const subscribeToNothing = () => () => {};
+
+/** `false` on the server and while hydrating, then `true`, without rendering a second time on the client. */
+const useIsClient = () =>
+  React.useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false,
+  );
 
 export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children'> &
   AsChild & {
