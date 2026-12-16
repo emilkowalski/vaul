@@ -1,7 +1,6 @@
 import * as React from 'react';
 import type { DialogProps } from './types';
-import { viewportOf } from './dom';
-import { nativeDragProgress } from './swipe-away';
+import { nativeScroll } from './lazy';
 
 /** What a drag reports to v1's `onDrag` and `onRelease`, read from refs so they stay current. */
 export type DragCallbacks = {
@@ -18,7 +17,7 @@ export type DragCallbacks = {
  * events, read through a view that answers `currentTarget` with the content and `nativeEvent` with
  * the event itself, so handlers written for v1 keep working.
  */
-function asContentEvent(event: PointerEvent, content: HTMLElement) {
+export function asContentEvent(event: PointerEvent, content: HTMLElement) {
   return new Proxy(event, {
     get(target, property) {
       if (property === 'currentTarget') return content;
@@ -42,7 +41,8 @@ function asContentEvent(event: PointerEvent, content: HTMLElement) {
 export function useDragCallbacks(content: HTMLElement | null, drag: React.RefObject<DragCallbacks>, enabled: boolean) {
   React.useEffect(() => {
     if (!content || !enabled) return;
-    if (content.dataset.driver === 'scroll-snap') return trackNativeDrag(content, drag);
+    if (content.dataset.driver === 'scroll-snap')
+      return nativeScroll.use((native) => native.trackNativeDrag(content, drag));
     let dragging = false;
     let pending: PointerEvent | null = null;
     const painted = new MutationObserver(() => {
@@ -87,90 +87,4 @@ export function useDragCallbacks(content: HTMLElement | null, drag: React.RefObj
       view.removeEventListener('pointercancel', onEnd);
     };
   }, [content, drag, enabled]);
-}
-
-/**
- * When native scrolling takes over it cancels the pointer stream. Observe
- * the sheet's own scroll position passively, never the scrolling form inside.
- * The browser chooses the final snap after touchend, so report the release
- * once that decision is visible, including a controlled refusal.
- */
-function trackNativeDrag(content: HTMLElement, drag: React.RefObject<DragCallbacks>) {
-  const host = viewportOf(content);
-  const view = content.ownerDocument.defaultView;
-  if (!host || !view) return;
-  let finger: Touch | undefined;
-  let dragging = false;
-  let released: Touch | undefined;
-  let timer = 0;
-
-  const pointer = (touch: Touch, type: 'pointermove' | 'pointerup') => {
-    const event = new view.PointerEvent(type, {
-      pointerType: 'touch',
-      pointerId: touch.identifier,
-      isPrimary: true,
-      clientX: touch.clientX,
-      clientY: touch.clientY,
-      screenX: touch.screenX,
-      screenY: touch.screenY,
-      buttons: type === 'pointermove' ? 1 : 0,
-    });
-    Object.defineProperty(event, 'target', { value: touch.target });
-    return asContentEvent(event, content);
-  };
-  const finish = () => {
-    view.clearTimeout(timer);
-    const touch = released;
-    released = undefined;
-    if (touch) drag.current.onRelease?.(pointer(touch, 'pointerup'), drag.current.open);
-  };
-  const settle = () => {
-    if (!released) return;
-    view.clearTimeout(timer);
-    timer = view.setTimeout(finish, 0);
-  };
-  const waitForRest = () => {
-    // Older WebKit has no scrollend. There may also be no more motion
-    // after a finger is lifted exactly at a stop.
-    view.clearTimeout(timer);
-    timer = view.setTimeout(finish, 150);
-  };
-  const start = () => {
-    finish();
-    finger = undefined;
-    dragging = false;
-  };
-  const move = (event: TouchEvent) => {
-    finger = event.touches.length === 1 ? event.touches[0] : undefined;
-  };
-  const scroll = () => {
-    if (released) return waitForRest();
-    if (!finger) return;
-    dragging = true;
-    if (!drag.current.onDrag) return;
-    drag.current.onDrag(pointer(finger, 'pointermove'), nativeDragProgress(host, content));
-  };
-  const end = (event: TouchEvent) => {
-    if (dragging && finger) {
-      released = event.changedTouches[0] ?? finger;
-      waitForRest();
-    }
-    finger = undefined;
-    dragging = false;
-  };
-  content.addEventListener('touchstart', start, { passive: true });
-  content.addEventListener('touchmove', move, { passive: true });
-  content.addEventListener('touchend', end, { passive: true });
-  content.addEventListener('touchcancel', end, { passive: true });
-  host.addEventListener('scroll', scroll, { passive: true });
-  host.addEventListener('scrollend', settle);
-  return () => {
-    content.removeEventListener('touchstart', start);
-    content.removeEventListener('touchmove', move);
-    content.removeEventListener('touchend', end);
-    content.removeEventListener('touchcancel', end);
-    host.removeEventListener('scroll', scroll);
-    host.removeEventListener('scrollend', settle);
-    finish();
-  };
 }

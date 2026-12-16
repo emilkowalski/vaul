@@ -6,7 +6,7 @@ import { BackgroundDepthContext, DrawerContext, type DrawerContextValue } from '
 import { dismissalPrevented, type DismissHandlers } from './dismiss';
 import { isIOS } from './dom';
 import type { DragCallbacks } from './drag-callbacks';
-import { retainForeignLayers } from './foreign-layers';
+import { foreignLayers, nativeScroll } from './lazy';
 import { flickProjection, fromPrimitive, sortSnapPoints, toPrimitive, undimmedSnapPoint } from './snap-points';
 import type { Container, DialogProps, OpenChangeDetails, SnapPoint, SnapPointChangeDetails } from './types';
 import { useWindowDimension } from './utils';
@@ -73,7 +73,7 @@ export function Root(props: DialogProps) {
     setPresent(true);
   }
 
-  React.useEffect(() => (open ? retainForeignLayers() : undefined), [open]);
+  React.useEffect(() => (open ? foreignLayers.use((layers) => layers.retainForeignLayers()) : undefined), [open]);
 
   const handleOpenChange = (next: boolean, details: OpenChangeDetails) => {
     if (!next && dismissalPrevented(dismissHandlers.current, details.reason, details.event)) {
@@ -176,18 +176,29 @@ export function Root(props: DialogProps) {
     !!onRelease;
   const resolvedDriver = handleOnly ? 'pointer' : driver ?? (needsPointer ? 'pointer' : 'auto');
 
+  // Whether UI SDK moves the drawer by native scrolling, as it does on touch screens.
+  const scrollSnap =
+    resolvedDriver === 'scroll-snap' ||
+    (resolvedDriver === 'auto' &&
+      typeof window !== 'undefined' &&
+      !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
   // UI SDK's native viewport scrolls along local Y. Orient it at the
   // requested edge on touch screens, keeping the public direction physical.
   // Chromium projects fling velocity in screen coordinates even when the
   // scroller is reversed. An upward release can fling a top sheet back open.
   const nativeEdge =
+    scrollSnap &&
     direction !== 'bottom' &&
     !snapPoints?.length &&
     !resolvedContainer &&
     typeof window !== 'undefined' &&
-    (isIOS() || /iP(hone|ad|od)/.test(window.navigator.userAgent)) &&
-    (resolvedDriver === 'scroll-snap' ||
-      (resolvedDriver === 'auto' && window.matchMedia?.('(hover: none) and (pointer: coarse)').matches));
+    (isIOS() || /iP(hone|ad|od)/.test(window.navigator.userAgent));
+  // So they're there by the time a drawer opens.
+  React.useEffect(() => {
+    foreignLayers.preload();
+    if (scrollSnap || nativeEdge) nativeScroll.preload();
+  }, [scrollSnap, nativeEdge]);
+
   const context: DrawerContextValue = {
     sideways: nativeEdge && direction !== 'top',
     direction,

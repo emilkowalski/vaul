@@ -13,6 +13,7 @@ import { retainDragGate } from './drag-gate';
 import { useDragCallbacks, type DragCallbacks } from './drag-callbacks';
 import { useFocus } from './focus';
 import { capHeight, followKeyboard } from './keyboard';
+import { nativeScroll } from './lazy';
 import {
   alignRelease,
   captureInterruptedEntry,
@@ -20,7 +21,6 @@ import {
   mixTranslate,
   retainSpringKeyframes,
 } from './spring-keyframes';
-import { catchInPlace, closeOutOfSight, endAtOpen, guardOutsideDrag, stretchPastOpen } from './swipe-away';
 import type { FocusOutsideEvent, PointerDownOutsideEvent } from './types';
 import {
   asChildProps,
@@ -304,17 +304,18 @@ function ContentElement({
   }, [contentElement, direction]);
 
   useIsomorphicLayoutEffect(() => {
-    if (contentElement && open && contentElement.dataset.driver === 'scroll-snap') {
+    if (!contentElement || !open || contentElement.dataset.driver !== 'scroll-snap') return;
+    return nativeScroll.use((native) => {
       const stops = [
-        guardOutsideDrag(contentElement),
-        endAtOpen(contentElement),
+        native.guardOutsideDrag(contentElement),
+        native.endAtOpen(contentElement),
         // Explicitly non-dismissible drawers keep the browser's elastic overscroll; see style.css.
-        dismissible ? stretchPastOpen(contentElement) : null,
-        catchInPlace(contentElement),
-        dismissible ? closeOutOfSight(contentElement) : null,
+        dismissible ? native.stretchPastOpen(contentElement) : null,
+        native.catchInPlace(contentElement),
+        dismissible ? native.closeOutOfSight(contentElement) : null,
       ];
       return () => stops.forEach((stop) => stop?.());
-    }
+    });
   }, [contentElement, open, direction, dismissible, drag]);
 
   // Its viewport stays until the exit is over. A swipe that starts on it would scroll the drawer
