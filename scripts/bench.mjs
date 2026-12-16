@@ -35,16 +35,24 @@ if (!args.includes('--no-build')) {
   execFileSync('pnpm', ['exec', 'next', 'build'], { cwd: app, env, stdio: ['ignore', 'ignore', 'inherit'] });
 }
 
-const server = spawn('pnpm', ['exec', 'next', 'start', '-p', String(PORT)], { cwd: app, env, stdio: 'ignore' });
+// Run next in its own process group so the whole tree (pnpm, next, next-server) can be stopped at the end.
+const server = spawn('pnpm', ['exec', 'next', 'start', '-p', String(PORT)], { cwd: app, env, stdio: 'ignore', detached: true });
+const stopServer = () => {
+  try {
+    process.kill(-server.pid, 'SIGTERM');
+  } catch {}
+};
+process.on('exit', stopServer);
 const base = `http://localhost:${PORT}`;
 for (let tries = 0; ; tries++) {
   try {
-    if ((await fetch(base)).ok) break;
+    if ((await fetch(base, { signal: AbortSignal.timeout(2000) })).ok) break;
   } catch {}
   if (tries > 100) throw new Error('The test app did not start');
   await sleep(200);
 }
 
+console.log(`Serving on ${base}`);
 const browser = await chromium.launch();
 
 /** Runs in the page: records every frame and long task until `stop()`. */
@@ -206,8 +214,15 @@ async function swipeClose(page, cdp) {
   const from = await handleCenter(page);
   return measure(page, cdp, async () => {
     await mouseDrag(cdp, from, line(from, 300, 6));
-    await page.getByTestId('content').waitFor({ state: 'detached' });
+    // Under heavy load a flick can occasionally fall short and spring back. That's counted rather
+    // than failing the whole run, and the drawer is closed some other way for the next run.
+    const closed = await page
+      .getByTestId('content')
+      .waitFor({ state: 'detached', timeout: 5_000 })
+      .then(() => 1, () => 0);
+    if (!closed) await page.keyboard.press('Escape');
     await settle(page);
+    return { closed };
   });
 }
 
@@ -331,7 +346,11 @@ const all = {};
 try {
   for (const scenario of scenarios.filter(({ name }) => name.includes(ONLY))) {
     const runs = [];
-    for (let run = 0; run < RUNS; run++) runs.push(await scenario.run());
+    for (let run = 0; run < RUNS; run++) {
+      process.stdout.write(`\r${scenario.name}: run ${run + 1} of ${RUNS}`);
+      runs.push(await scenario.run());
+    }
+    process.stdout.write('\r');
     const summary = {};
     for (const step of Object.keys(runs[0])) {
       summary[step] = {};
@@ -345,6 +364,7 @@ try {
   }
 } finally {
   await browser.close();
-  server.kill();
+  stopServer();
 }
 if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ cpu: CPU, runs: RUNS, results: all }, null, 2));
+process.exit(0);

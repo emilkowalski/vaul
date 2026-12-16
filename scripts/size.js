@@ -89,7 +89,7 @@ async function bySource() {
   const result = await build({
     ...shared,
     alias: {},
-    entryPoints: [join(root, 'src/index.tsx')],
+    entryPoints: [join(root, 'src/index.ts')],
     external: [...REACT, '@ui-sdk/*'],
     loader: { '.css': 'text' },
     outdir: join(work, 'src'),
