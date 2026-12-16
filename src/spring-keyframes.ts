@@ -18,7 +18,7 @@ export function expectExit(el: HTMLElement) {
 }
 
 /** Rewrites the springs on an element until the returned function is called. */
-export function retainSpringKeyframes(el: HTMLElement, property: 'translate' | 'transform' | 'opacity', mix: Mix) {
+export function retainSpringKeyframes(el: HTMLElement, property: 'translate' | 'opacity', mix: Mix) {
   if (typeof el.animate !== 'function' || Object.prototype.hasOwnProperty.call(el, 'animate')) return () => {};
   const animate = el.animate;
   el.animate = function (this: HTMLElement, keyframes, options) {
@@ -211,12 +211,7 @@ function isSheetEffect(animation: Animation) {
     !!frame &&
     Object.keys(frame).some(
       (key) =>
-        key.startsWith('--drawer-') ||
-        key === '--vaul-page-expand' ||
-        key === '--vaul-page-scale' ||
-        key === 'opacity' ||
-        key === 'transform' ||
-        key === 'scale',
+        key.startsWith('--drawer-') || key === '--vaul-page-expand' || key === '--vaul-page-scale' || key === 'opacity',
     )
   );
 }
