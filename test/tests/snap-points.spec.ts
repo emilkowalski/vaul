@@ -37,6 +37,7 @@ test.describe('Snap points', () => {
   test('moves to the next snap point after a slow drag up', async ({ page }, testInfo) => {
     await swipe(page, page.getByTestId('content'), {
       dy: -200,
+      clockOffset: 50,
       duration: 500,
       at,
       holdBeforeRelease: 150,
@@ -47,10 +48,48 @@ test.describe('Snap points', () => {
     expect(Math.abs((await visibleHeight(page)) - 355)).toBeLessThan(2);
   });
 
+  test('a controlled swipe starts one spring toward the accepted point', async ({ page }, info) => {
+    const content = page.getByTestId('content');
+    const springs = await content.evaluateHandle((node) => {
+      const starts: number[] = [];
+      const animate = node.animate;
+      node.animate = function (frames, options) {
+        if (frames && !Array.isArray(frames) && frames.translate) starts.push(performance.now());
+        return animate.call(this, frames, options);
+      };
+      return starts;
+    });
+    await swipe(page, content, { ...flick, at, pointer: pointerFor(info) });
+    await waitForRest(content);
+    await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+    expect(await springs.jsonValue()).toHaveLength(1);
+  });
+
   test('a fast flick up skips past the middle snap point', async ({ page }, testInfo) => {
     await swipe(page, page.getByTestId('content'), { ...flick, at, pointer: pointerFor(testInfo) });
     await expect(page.getByTestId('active-snap-index')).toHaveText('2');
   });
+
+  for (const speed of [0.85, 2]) {
+    test(`a ${speed} px/ms swipe from the highest stop ${speed === 2 ? 'dismisses' : 'keeps a lower stop'}`, async ({
+      page,
+    }, info) => {
+      const content = page.getByTestId('content');
+      const pointer = pointerFor(info);
+      await swipe(page, content, { ...flick, at, pointer });
+      await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+      await waitForRest(content);
+      const dy = Math.round(page.viewportSize()!.height * 0.2);
+      await swipe(page, content, { dy, duration: dy / speed, at, pointer });
+      if (speed === 2) {
+        await expect(content).toBeHidden();
+        await expect(page.getByTestId('close-requests')).toHaveText('1');
+      } else {
+        await expect(page.getByTestId('active-snap-index')).toHaveText('1');
+        await expect(page.getByTestId('close-requests')).toHaveText('0');
+      }
+    });
+  }
 
   test('closes when dragged down from the first snap point', async ({ page }, testInfo) => {
     await swipe(page, page.getByTestId('content'), { dy: 140, duration: 200, at, pointer: pointerFor(testInfo) });
@@ -152,4 +191,116 @@ test.describe('Handle keyboard', () => {
     await page.keyboard.press('ArrowDown');
     await expect(page.getByTestId('active-snap-index')).toHaveText('0');
   });
+});
+
+for (const mode of ['sequential', 'custom', 'locked']) {
+  test(`a fast flick from full height respects ${mode} snap behavior`, async ({ page }, info) => {
+    await page.goto('/with-snap-points?' + mode);
+    await page.getByTestId('trigger').click();
+    const content = page.getByTestId('content');
+    const pointer = pointerFor(info);
+    await waitForRest(content);
+    for (const index of [1, 2]) {
+      await swipe(page, content, { dy: -100, duration: 100, at, pointer });
+      await expect(page.getByTestId('active-snap-index')).toHaveText(String(index));
+      await waitForRest(content);
+    }
+    const dy = Math.round(page.viewportSize()!.height * 0.2);
+    await swipe(page, content, { dy, duration: dy / 2, at, pointer });
+    await waitForRest(content);
+    await expect(content).toBeVisible();
+    await expect(page.getByTestId('close-requests')).toHaveText('0');
+    if (mode === 'sequential') await expect(page.getByTestId('active-snap-index')).toHaveText('1');
+  });
+}
+
+test('unordered fractions dim only at the tallest point without changing the owner array', async ({ page }, info) => {
+  await page.goto('/with-snap-points?unordered');
+  await page.getByTestId('trigger').click();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  await swipe(page, content, { ...flick, at, pointer: pointerFor(info) });
+  await waitForRest(content);
+  await expect(page.getByTestId('active-snap-index')).toHaveText('1');
+  await expect(page.locator('[data-vaul-overlay]')).toHaveAttribute('data-vaul-snap-points-overlay', 'true');
+  await expect(content).toHaveAttribute('aria-modal', 'true');
+});
+
+test('non-dismissible drawers can return to the first point and expand again', async ({ page }, info) => {
+  await page.goto('/with-snap-points?locked');
+  await page.getByTestId('trigger').click();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  for (const [dy, index] of [
+    [-200, 1],
+    [180, 0],
+    [180, 0],
+    [-200, 1],
+  ]) {
+    await swipe(page, content, { dy, duration: 450, at, holdBeforeRelease: 150, pointer: pointerFor(info) });
+    await waitForRest(content);
+    await expect(page.getByTestId('active-snap-index')).toHaveText(String(index));
+    await expect(content).toBeVisible();
+    await expect(page.getByTestId('close-requests')).toHaveText('0');
+  }
+});
+
+test('a CSS height cap offsets the top stop without shrinking lower points', async ({ page }, info) => {
+  await page.goto('/with-snap-points?unordered');
+  await page.addStyleTag({ content: '[data-vaul-drawer] {max-height:calc(100% - 50px)!important}' });
+  await page.getByTestId('trigger').click();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  expect(Math.abs((await visibleHeight(page)) - page.viewportSize()!.height * 0.25)).toBeLessThan(2);
+  await swipe(page, content, { ...flick, at, pointer: pointerFor(info) });
+  await waitForRest(content);
+  expect(Math.abs((await content.boundingBox())!.y - 50)).toBeLessThan(2);
+});
+
+test('the last row and footer are reachable at every snap point', async ({ page }) => {
+  await page.goto('/playground?clean');
+  await page.waitForLoadState('networkidle');
+  const card = page
+    .locator('div.rounded-xl')
+    .filter({ has: page.getByRole('heading', { name: 'Scroll at every snap point' }) });
+  await card.getByRole('button').last().click();
+  const content = page.getByRole('dialog', { name: 'Saved places' });
+  const list = content.getByRole('list');
+  const done = content.getByRole('button', { name: 'Done' });
+  for (const height of [240, 400, page.viewportSize()!.height * 0.95]) {
+    await waitForRest(content);
+    await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(content.getByText('Place 50', { exact: true })).toBeInViewport({ ratio: 0.98 });
+    await expect(done).toBeInViewport({ ratio: 1 });
+    expect(Math.abs(page.viewportSize()!.height - (await content.boundingBox())!.y - height)).toBeLessThan(2);
+    if (height === 240 || height === 400) await content.getByRole('button', { name: 'Resize drawer' }).click();
+  }
+  await done.click();
+  await expect(content).toBeHidden();
+});
+
+test('closing a controlled snap drawer never flashes back to its first stop', async ({ page }, info) => {
+  await page.goto('/with-snap-points');
+  await page.getByTestId('trigger').click();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  await swipe(page, content, { ...flick, at, pointer: pointerFor(info) });
+  await waitForRest(content);
+  await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+  const frames = await content.evaluateHandle((el) => {
+    const samples: number[] = [];
+    const frame = () => {
+      if (!el.isConnected) return;
+      if (el.getClientRects().length) samples.push(el.getBoundingClientRect().top);
+      requestAnimationFrame(frame);
+    };
+    frame();
+    return samples;
+  });
+  await page.keyboard.press('Escape');
+  await expect(content).toBeHidden();
+  await expect(page.getByTestId('active-snap-index')).toHaveText('0');
+  const values = await frames.jsonValue();
+  expect(values.length).toBeGreaterThan(2);
+  expect(Math.max(...values.slice(1).map((y, i) => values[i] - y))).toBeLessThan(3);
 });

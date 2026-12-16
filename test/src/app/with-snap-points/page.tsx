@@ -4,17 +4,35 @@ import { clsx } from 'clsx';
 import { useState } from 'react';
 import { Drawer } from 'vaul';
 
-const snapPoints = ['148px', '355px', 1];
+const standard: (number | string)[] = ['148px', '355px', 1];
+const unordered: (number | string)[] = [0.25, 1, 0.5];
 
 export default function Page() {
+  const mode = typeof window !== 'undefined' ? location.search : '';
+  const snapPoints = mode === '?unordered' ? unordered : standard;
+  const [closeRequests, setCloseRequests] = useState(0);
   const [snap, setSnap] = useState<number | string | null>(snapPoints[0]);
 
-  const activeSnapPointIndex = snapPoints.indexOf(snap as string);
+  const activeSnapPointIndex = snap == null ? -1 : snapPoints.indexOf(snap);
 
   return (
     <div className="w-screen h-screen bg-white p-8 flex justify-center items-center">
       <div data-testid="active-snap-index">{activeSnapPointIndex}</div>
-      <Drawer.Root snapPoints={snapPoints} activeSnapPoint={snap} setActiveSnapPoint={setSnap}>
+      <output hidden data-testid="close-requests">
+        {closeRequests}
+      </output>
+      <Drawer.Root
+        onOpenChange={(open) => {
+          if (!open) setCloseRequests((count) => count + 1);
+        }}
+        dismissible={mode !== '?locked'}
+        snapToSequentialPoint={mode === '?sequential'}
+        physics={mode === '?custom' ? { projectionRate: 0.99 } : undefined}
+        driver={mode === '?native-snaps' ? 'scroll-snap' : undefined}
+        snapPoints={snapPoints}
+        activeSnapPoint={snap}
+        setActiveSnapPoint={setSnap}
+      >
         <Drawer.Trigger asChild>
           <button data-testid="trigger">Open Drawer</button>
         </Drawer.Trigger>

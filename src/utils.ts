@@ -123,11 +123,13 @@ const subscribeToResize = (onChange: () => void) => {
   return () => window.removeEventListener('resize', onChange);
 };
 
-/** The window's width, kept current on resize. 0 on the server. */
-export function useWindowWidth() {
+const skipResize = () => () => {};
+
+/** Kept current on resize. 0 on the server or while disabled. */
+export function useWindowDimension(axis: 'width' | 'height' | null) {
   return React.useSyncExternalStore(
-    subscribeToResize,
-    () => window.innerWidth,
+    axis ? subscribeToResize : skipResize,
+    () => (axis === 'width' ? window.innerWidth : axis === 'height' ? window.innerHeight : 0),
     () => 0,
   );
 }

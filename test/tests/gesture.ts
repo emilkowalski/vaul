@@ -7,6 +7,8 @@ export type SwipeOptions = {
   dy?: number;
   /** How long the move takes, in ms. A short one is a flick. */
   duration?: number;
+  /** Offset the input clock from the document clock, in ms. */
+  clockOffset?: number;
   /** Where to press, relative to the element's top left. Defaults to its center. */
   at?: { x: number; y: number };
   pointer?: 'mouse' | 'touch';
@@ -28,7 +30,7 @@ export async function swipe(
 ): Promise<{ x: number; y: number } | null> {
   await target.waitFor({ state: 'visible' });
   return target.evaluate(
-    async (element, { at, dx, dy, duration, pointer, hold, measure }) => {
+    async (element, { at, dx, dy, duration, pointer, hold, measure, clockOffset }) => {
       const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       // Measured here rather than in the runner, so the press lands where the element is now.
@@ -40,7 +42,7 @@ export async function swipe(
 
       // Stamps an event with the moment it represents, like a digitizer sample.
       const stamp = <E extends Event>(event: E, time: number) =>
-        Object.defineProperty(event, 'timeStamp', { value: time, configurable: true });
+        Object.defineProperty(event, 'timeStamp', { value: time + clockOffset, configurable: true });
 
       const fire = (type: string, x: number, y: number, time = performance.now()) => {
         const pointerType = pointer;
@@ -105,6 +107,7 @@ export async function swipe(
       return measured;
     },
     {
+      clockOffset: options.clockOffset ?? 0,
       at: options.at ?? null,
       dx: options.dx ?? 0,
       dy: options.dy ?? 0,

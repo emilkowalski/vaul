@@ -93,6 +93,77 @@ test.describe('Directions', () => {
         expect(await trace).toBeGreaterThan(120);
       });
 
+      test('a release timestamp ahead of the clock still moves the drawer offscreen', async ({ page }) => {
+        await page.getByTestId('trigger').nth(direction.index).click();
+        const content = page.getByTestId('content');
+        await waitForRest(content);
+        const horizontal = direction.name === 'left' || direction.name === 'right';
+        const sign = direction.name === 'top' || direction.name === 'left' ? -1 : 1;
+        const samples = await content.evaluateHandle(
+          (node, { horizontal, sign }) => {
+            const frames: number[] = [];
+            const overlay = document.querySelector('[data-vaul-overlay]')!;
+            const opacity: number[] = [];
+            // iOS can paint a frozen layer even as the DOM reports motion
+            // when the release is paused across the first frame.
+            const paused: boolean[] = [];
+            const release: { easing?: string; samples?: number } = {};
+            const sample = () => {
+              if (!node.isConnected || !node.getClientRects().length) return;
+              const box = node.getBoundingClientRect();
+              const remaining = horizontal
+                ? sign < 0
+                  ? box.right
+                  : innerWidth - box.left
+                : sign < 0
+                ? box.bottom
+                : innerHeight - box.top;
+              if (frames.length === 1) {
+                const slide = node
+                  .getAnimations()
+                  .find((a) => (a.effect as KeyframeEffect)?.getKeyframes()[0]?.translate !== undefined);
+                paused.push(slide?.playState === 'paused');
+                // The spring is already sampled into the translate frames.
+                // A second easing here breaks momentum after finger-up.
+                if (slide?.effect) {
+                  release.easing = slide.effect.getTiming().easing;
+                  release.samples = (slide.effect as KeyframeEffect).getKeyframes().length;
+                }
+              }
+              frames.push(remaining);
+              opacity.push(Number(getComputedStyle(overlay).opacity));
+              if (remaining > 0 && frames.length < 45) requestAnimationFrame(sample);
+            };
+            window.addEventListener('touchend', sample, { capture: true, once: true });
+            return { frames, opacity, paused, release };
+          },
+          { horizontal, sign },
+        );
+        const box = (await content.boundingBox())!;
+        const distance = Math.min(115, (horizontal ? box.width : box.height) * 0.35);
+        await swipe(page, content, {
+          dx: horizontal ? sign * distance : 0,
+          dy: horizontal ? 0 : sign * distance,
+          at: { x: box.width / 2, y: box.height / 2 },
+          duration: 80,
+          clockOffset: 50,
+          pointer: 'touch',
+        });
+        await expect(content).toBeHidden({ timeout: 1100 });
+        const { frames, opacity, paused, release } = await samples.jsonValue();
+        expect(paused).toEqual([false]);
+        if (direction.name !== 'bottom') {
+          expect(release.samples).toBeGreaterThan(2);
+          expect(release.easing).toBe('linear');
+        }
+        expect(frames.length).toBeGreaterThan(3);
+        expect(frames[2]!).toBeLessThan(frames[0]! - 3);
+        expect(frames.some((px) => px > 0 && px < frames[0]! * 0.65)).toBe(true);
+        expect(frames.at(-1)!).toBeLessThanOrEqual(1);
+        expect(opacity.at(-1)!).toBeLessThan(0.05);
+        for (let i = 1; i < frames.length; i++) expect(frames[i]!).toBeLessThanOrEqual(frames[i - 1]! + 1);
+      });
+
       test('settles back when swiped away from its edge', async ({ page }, testInfo) => {
         await page.getByTestId('trigger').nth(direction.index).click();
         const content = page.locator(`[data-vaul-drawer-direction="${direction.name}"]`);
@@ -100,7 +171,7 @@ test.describe('Directions', () => {
         await waitForRest(content);
         const before = (await content.boundingBox())!;
         const away = { top: { dy: 60 }, bottom: { dy: -60 }, left: { dx: 60 }, right: { dx: -60 } }[direction.name];
-        await swipe(page, content, { ...away, duration: 300, pointer: pointerFor(testInfo) });
+        await swipe(page, content, { ...away, duration: 300, clockOffset: 50, pointer: pointerFor(testInfo) });
         await waitForRest(content);
         const after = (await content.boundingBox())!;
         expect(Math.abs(after.x - before.x)).toBeLessThan(1);
@@ -108,4 +179,25 @@ test.describe('Directions', () => {
       });
     });
   }
+});
+
+test('a side swipe restores the trigger and releases offscreen playground controls', async ({ page }, info) => {
+  await page.goto('/playground?clean#directions');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#directions div.rounded-xl').filter({ hasText: 'From the right' }).last();
+  const trigger = card.getByRole('button', { name: 'Open' });
+  await trigger.click();
+  const drawer = page.locator('[data-vaul-drawer][data-open]').last();
+  await waitForRest(drawer);
+  await swipe(page, drawer, { dx: 210, duration: 160, at: { x: 40, y: 100 }, pointer: pointerFor(info) });
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('main section [inert]')).toHaveCount(0);
+  await page
+    .locator('#basics div.rounded-xl')
+    .first()
+    .getByRole('button', { name: 'Open', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Default drawer' })).toBeVisible();
 });

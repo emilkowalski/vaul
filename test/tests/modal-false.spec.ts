@@ -14,5 +14,6 @@ test.describe('modal={false}', () => {
 
   test('is not announced as a modal dialog', async ({ page }) => {
     await expect(page.getByTestId('content')).not.toHaveAttribute('aria-modal', 'true');
+    await expect(page.getByRole('button', { name: 'Behind 0' })).toBeVisible();
   });
 });

@@ -1,3 +1,5 @@
+import { WRAPPER_SELECTOR } from './constants';
+
 /**
  * UI SDK animates its springs as `linear(…)` easings, which Safari only runs on the main thread,
  * where an opening drawer competes with React mounting it. The same curve written out as
@@ -7,13 +9,40 @@
 /** For an animation's two values, the value at each point between them, or `null` to leave it be. */
 type Mix = (from: string, to: string) => ((amount: number) => string) | null;
 
+// Button, Escape and outside closes create their spring in the SDK root's
+// layout effect, after the content has already checked for a running exit.
+const closing = new WeakSet<HTMLElement>();
+export function expectExit(el: HTMLElement) {
+  closing.add(el);
+  queueMicrotask(() => closing.delete(el));
+}
+
 /** Rewrites the springs on an element until the returned function is called. */
 export function retainSpringKeyframes(el: HTMLElement, property: 'translate' | 'transform' | 'opacity', mix: Mix) {
   if (typeof el.animate !== 'function' || Object.prototype.hasOwnProperty.call(el, 'animate')) return () => {};
   const animate = el.animate;
   el.animate = function (this: HTMLElement, keyframes, options) {
     const rewritten = rewrite(keyframes, options, property, mix);
-    return rewritten ? animate.call(this, ...rewritten) : animate.call(this, keyframes, options);
+    const animation = rewritten ? animate.call(this, ...rewritten) : animate.call(this, keyframes, options);
+    if (
+      property === 'translate' &&
+      closing.has(this) &&
+      keyframes &&
+      !Array.isArray(keyframes) &&
+      ('translate' in keyframes || 'opacity' in keyframes) &&
+      typeof options === 'object' &&
+      typeof options.duration === 'number' &&
+      !('timeline' in options)
+    ) {
+      closing.delete(this);
+      // UI SDK only waits for animations starting on the current frame.
+      // Its explicit startTime may already be behind the document clock.
+      // A pending no-op holds presence until the actual spring settles.
+      const hold = animate.call(this, null, { duration: options.duration });
+      const release = () => hold.cancel();
+      animation.finished.then(release, release);
+    }
+    return animation;
   } as HTMLElement['animate'];
   return () => {
     delete (el as { animate?: unknown }).animate;
@@ -62,21 +91,160 @@ const parseTranslate = (value: string) => {
   return match && ([Number(match[1]), Number(match[2] ?? 0)] as const);
 };
 
+const interrupted = new WeakMap<HTMLElement, readonly [number, number]>();
+
+export function captureInterruptedEntry(el: HTMLElement, animations: Animation[]) {
+  if (el.dataset.driver !== 'pointer') return;
+  const opening = animations.some(
+    ({ effect, playState }) =>
+      (playState === 'running' || playState === 'paused') &&
+      (effect as KeyframeEffect | null)?.getKeyframes?.()[0]?.translate !== undefined,
+  );
+  if (!opening) return;
+  const position = parseTranslate(getComputedStyle(el).translate);
+  if (!position) return;
+  interrupted.set(el, position);
+  queueMicrotask(() => interrupted.delete(el));
+}
+
 /**
  * UI SDK opens a bottom drawer from 120px below the screen, which is right for closing behind the
  * browser's toolbars, but as it opens those frames look like a delay. It rises from the edge.
  */
 export function mixTranslate(el: HTMLElement): Mix {
   return (from, to) => {
-    const start = parseTranslate(from);
+    const start = interrupted.get(el) ?? parseTranslate(from);
+    interrupted.delete(el);
     const end = parseTranslate(to);
     if (!start || !end) return null;
     let y = start[1];
-    if (end[1] < y && el.getAttribute('data-vaul-drawer-direction') === 'bottom') {
+    if (
+      end[1] < y &&
+      !el.hasAttribute('data-dragging') &&
+      (el.dataset.driver === 'scroll-snap' || el.dataset.vaulDrawerDirection === 'bottom')
+    ) {
       const { marginTop, marginBottom } = getComputedStyle(el);
       const gap = el.dataset.driver === 'scroll-snap' ? -parseFloat(marginTop) : parseFloat(marginBottom);
       y = Math.max(end[1], Math.min(y, el.offsetHeight + (gap || 0)));
     }
     return (amount) => `${round(start[0] + (end[0] - start[0]) * amount)}px ${round(y + (end[1] - y) * amount)}px`;
   };
+}
+
+/**
+ * The SDK uses the input timestamp as the spring start. A late sample skips
+ * frames, while a sample ahead of performance.now() leaves the spring paused
+ * like an entrance, with no entrance callback to start it. Queue the whole
+ * release for the browser's next paint, on one clock.
+ */
+export function alignRelease(
+  content: HTMLElement,
+  overlay: HTMLElement | null,
+  animations: Animation[],
+  parents: readonly { current: HTMLElement | null }[],
+  mode: 'default' | 'preserve' | 'settle',
+) {
+  const view = content.ownerDocument.defaultView;
+  if (!view || content.dataset.driver !== 'pointer') return false;
+  const waiting = (a: Animation) =>
+    a.playState === 'paused' && a.startTime === null && a.currentTime === 0 && a.pending;
+  const slide = animations.find((a) => {
+    if (!waiting(a) && (mode === 'settle' || a.playState !== 'running')) return false;
+    const frame = (a.effect as KeyframeEffect | null)?.getKeyframes?.()[0];
+    return frame?.translate !== undefined || (waiting(a) && frame?.opacity !== undefined);
+  });
+  if (!slide) return false;
+  const start = slide.startTime;
+  const duration = Number(slide.effect!.getComputedTiming().endTime);
+  const wrapper = content.ownerDocument.querySelector(WRAPPER_SELECTOR);
+  // A paused batch has no start time. Match the SDK's effect properties
+  // and duration so unrelated animations remain paused.
+  const release = [
+    ...animations,
+    ...((overlay ?? content.parentElement)?.getAnimations() ?? []),
+    ...(wrapper?.getAnimations() ?? []),
+    ...parents.flatMap(({ current }) => current?.getAnimations() ?? []),
+  ].filter(
+    (a) =>
+      a === slide ||
+      (waiting(slide)
+        ? waiting(a) && a.effect?.getComputedTiming().endTime === duration && isSheetEffect(a)
+        : start !== null && a.startTime === start && a.playState === 'running'),
+  );
+  // A snap or a return to rest stays mounted. Only restart a spring
+  // stranded at zero, preserving the SDK's timing for normal settles.
+  if (mode === 'settle') {
+    for (const animation of release) animation.play();
+    return true;
+  }
+  // Only bottom sheets travel another 120px behind the browser toolbar.
+  // The other edges have just 32px of bleed. Stretching those springs
+  // slows the sheet down in the middle of a flick.
+  const bottom = content.dataset.vaulDrawerDirection === 'bottom';
+  const stretch = mode === 'default' && bottom && isBottomFlick(slide.effect as KeyframeEffect, duration);
+  // Keep the release running. Pausing through the first paint can freeze
+  // WebKit's composited layer even while getBoundingClientRect advances.
+  // The pointer driver includes the last unpainted touch sample in its
+  // release. Avoid adding another head start on top and side flicks.
+  const frame = Number(content.ownerDocument.timeline.currentTime);
+  const lead = mode === 'default' && !bottom ? 0 : 6;
+  const startAt = Math.max(frame, view.performance.now() - lead);
+  for (const animation of release) {
+    if (stretch && animation.effect) stretchVisibleTravel(animation.effect as KeyframeEffect);
+    if (animation.playState === 'paused') animation.play();
+    animation.startTime = startAt;
+  }
+  // The SDK only waits for animations starting in the current frame. The
+  // document clock can advance during focus restoration, so give presence
+  // a pending, nonvisual animation even when the slide is already running.
+  const hold = content.animate(null, { duration });
+  slide.finished.then(
+    () => hold.cancel(),
+    () => hold.cancel(),
+  );
+  return true;
+}
+
+function isSheetEffect(animation: Animation) {
+  const frame = (animation.effect as KeyframeEffect | null)?.getKeyframes?.()[0];
+  return (
+    !!frame &&
+    Object.keys(frame).some(
+      (key) =>
+        key.startsWith('--drawer-') ||
+        key === '--vaul-page-expand' ||
+        key === '--vaul-page-scale' ||
+        key === 'opacity' ||
+        key === 'transform' ||
+        key === 'scale',
+    )
+  );
+}
+
+/** Leave slow, distance-based dismissals on their original spring. */
+function isBottomFlick(effect: KeyframeEffect, duration: number) {
+  const frames = effect.getKeyframes();
+  if (frames.length < 3) return false;
+  const from = parseTranslate(String(frames[0]!.translate));
+  const next = parseTranslate(String(frames[1]!.translate));
+  const third = parseTranslate(String(frames[2]!.translate));
+  if (!from || !next || !third) return false;
+  // A tall sheet accelerates appreciably even in the first sample. Extrapolate
+  // the two interval velocities back to finger-up to subtract that acceleration.
+  const interval = frames[1]!.computedOffset * duration;
+  const firstStep = next[1] - from[1];
+  const secondStep = third[1] - next[1];
+  return (3 * firstStep - secondStep) / (2 * interval) > 0.5;
+}
+
+/** Keep the SDK's descending progress curves inside the new timing curve. */
+function stretchVisibleTravel(effect: KeyframeEffect) {
+  const { easing } = effect.getTiming();
+  if (easing !== 'linear') {
+    const frames = effect.getKeyframes();
+    if (frames.length !== 2 || !easing?.startsWith('linear(')) return;
+    frames[0]!.easing = easing;
+    effect.setKeyframes(frames);
+  }
+  effect.updateTiming({ easing: 'cubic-bezier(0.12, 0.12, 0.65, 0.12)' });
 }

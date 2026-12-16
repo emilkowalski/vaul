@@ -34,15 +34,28 @@
 :where([data-vaul-drawer][data-driver='scroll-snap']) {
   max-height: 100%;
 }
-[data-slot='drawer-viewport']:has(> [data-vaul-drawer][data-driver='scroll-snap']) {
+[data-slot='drawer-viewport']:has(> [data-driver='scroll-snap']) {
   box-sizing: border-box !important;
   padding-bottom: 120px !important;
 }
+/* Pulled past open, the drawer stretches with Vaul's friction (`stretchPastOpen`), not the
+   browser's. Non-dismissible drawers keep it: UI SDK reports a dismiss attempt from its bounce. */
+[data-slot='drawer-viewport']:has([data-driver='scroll-snap']):not(:has([data-vaul-non-dismissible])) {
+  overscroll-behavior-y: none !important;
+}
 /* The keyboard is followed in `keyboard.ts`, without resizing the drawer. */
-[data-slot='drawer-viewport']:has(> [data-vaul-drawer]) {
+[data-slot='drawer-viewport']:has(> [data-vaul-drawer], > [data-vaul-axis]) {
   --keyboard-inset: 0px !important;
 }
-:where([data-driver='scroll-snap'] [data-vaul-no-drag]) {
+[data-slot='drawer-viewport'][data-vaul-keyboard-frame='bottom'] {
+  top: auto !important;
+}
+/* A vertical swipe starting in a single-line field must not pull the sheet
+ * along after blur. Keep caret gestures, zoom and multiline scrolling native. */
+:where([data-vaul-drawer][data-driver='scroll-snap'] input) {
+  touch-action: pan-x pinch-zoom;
+}
+:where([data-driver='scroll-snap'] [data-vaul-no-drag]:not([data-vaul-no-drag='false'])) {
   touch-action: pan-x;
 }
 [data-vaul-drawer][data-vaul-measuring='insets'] {
@@ -71,19 +84,23 @@
   transform: scale(var(--vaul-nested-scale)) translate3d(0, calc(var(--vaul-stack) * 16px), 0);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='right']) {
-  transform: scale(var(--vaul-nested-scale)) translate3d(calc(var(--vaul-stack) * -16px), 0, 0);
+  transform-origin: left center;
+  transform: translate3d(calc(var(--vaul-stack) * -16px), 0, 0) scale(var(--vaul-nested-scale));
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='left']) {
-  transform: scale(var(--vaul-nested-scale)) translate3d(calc(var(--vaul-stack) * 16px), 0, 0);
+  transform-origin: right center;
+  transform: translate3d(calc(var(--vaul-stack) * 16px), 0, 0) scale(var(--vaul-nested-scale));
 }
 
 /*
  * Fills the gap behind the drawer's attached edge when it's pulled past its largest snap point.
- * The rubber band stretches less than 24px, so a short strip is enough.
+ * It covers the native viewport's 120px bleed: any further would extend the scroll range past the
+ * open position. Shadows, which don't, continue it for the browser's elastic overscroll.
  */
 :where([data-vaul-drawer]:not([data-vaul-custom-container='true']))::after {
   content: '';
   position: absolute;
+  z-index: -1;
   background: inherit;
   pointer-events: none;
 }
@@ -91,25 +108,35 @@
   top: 100%;
   left: 0;
   right: 0;
-  height: 48px;
+  height: 120px;
+  box-shadow: 0px 120px 0 var(--vaul-overscroll-fill, transparent), 0px 240px 0 var(--vaul-overscroll-fill, transparent),
+    0px 360px 0 var(--vaul-overscroll-fill, transparent), 0px 480px 0 var(--vaul-overscroll-fill, transparent);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='top'])::after {
   bottom: 100%;
   left: 0;
   right: 0;
-  height: 48px;
+  height: 120px;
+  box-shadow: 0px -120px 0 var(--vaul-overscroll-fill, transparent),
+    0px -240px 0 var(--vaul-overscroll-fill, transparent), 0px -360px 0 var(--vaul-overscroll-fill, transparent),
+    0px -480px 0 var(--vaul-overscroll-fill, transparent);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='left'])::after {
   right: 100%;
   top: 0;
   bottom: 0;
-  width: 48px;
+  width: 120px;
+  box-shadow: -120px 0px 0 var(--vaul-overscroll-fill, transparent),
+    -240px 0px 0 var(--vaul-overscroll-fill, transparent), -360px 0px 0 var(--vaul-overscroll-fill, transparent),
+    -480px 0px 0 var(--vaul-overscroll-fill, transparent);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='right'])::after {
   left: 100%;
   top: 0;
   bottom: 0;
-  width: 48px;
+  width: 120px;
+  box-shadow: 120px 0px 0 var(--vaul-overscroll-fill, transparent), 240px 0px 0 var(--vaul-overscroll-fill, transparent),
+    360px 0px 0 var(--vaul-overscroll-fill, transparent), 480px 0px 0 var(--vaul-overscroll-fill, transparent);
 }
 
 /* Plain attribute selectors, like v1: with snap points the handle is a <button>, and resets such as
@@ -197,4 +224,70 @@
   max-width: none !important;
   max-height: none !important;
   clip-path: inset(0 round var(--vaul-frame-radius));
+}
+
+[data-slot='drawer-viewport']:has(> [data-driver='scroll-snap'][data-vaul-drawer-direction='top']) {
+  transform-origin: 0 0;
+  translate: 0 100dvh;
+  scale: 1 -1;
+}
+[data-driver='scroll-snap'][data-vaul-drawer-direction='top'] {
+  scale: 1 -1;
+}
+[data-slot='drawer-viewport']:has(> [data-vaul-axis]) {
+  width: 100dvh !important;
+  height: calc(100vw + 120px) !important;
+  transform-origin: 0 0;
+  inset: 0 auto auto 0 !important;
+}
+[data-slot='drawer-viewport']:has(> [data-vaul-axis='left']) {
+  translate: 100vw 0;
+  rotate: 90deg;
+}
+[data-slot='drawer-viewport']:has(> [data-vaul-axis='right']) {
+  translate: 0 100dvh;
+  rotate: -90deg;
+}
+[data-vaul-axis] {
+  /* UI SDK registers --drawer-stack with inherits:false. Pass the animated
+     value through the rotated viewport to the upright panel only. */
+  --vaul-side-stack: var(--drawer-stack, 0);
+  height: 100vw;
+  position: relative !important;
+}
+[data-vaul-upright] {
+  position: absolute;
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  pointer-events: none;
+  transform-origin: bottom left;
+}
+[data-vaul-axis='left'] > [data-vaul-upright] {
+  bottom: 0;
+  left: 100%;
+  rotate: -90deg;
+}
+[data-vaul-axis='right'] > [data-vaul-upright] {
+  bottom: 100vw;
+  left: 0;
+  rotate: 90deg;
+  justify-content: flex-end;
+}
+[data-vaul-upright] > [data-vaul-drawer] {
+  --vaul-stack: var(--vaul-side-stack);
+  pointer-events: auto;
+}
+
+/* WebKit cannot safely reuse a page layer across different native scroll
+   timelines. Keep the root and nested progress independent. */
+@property --vaul-page-expand {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@property --vaul-page-scale {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
 }

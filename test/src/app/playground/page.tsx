@@ -38,6 +38,65 @@ const sections = [
 ] as const;
 
 export default function Playground() {
+  const main = React.useRef<HTMLElement>(null);
+
+  // Releasing inert otherwise restyles every demo before the first exit frame.
+  // Reserve the actual section heights so jumping to a demo doesn't shift the page.
+  React.useEffect(() => {
+    if (!main.current || !CSS.supports('content-visibility', 'auto')) return;
+    // The chat bubble in Layers is fixed to the screen and needs to escape its section.
+    const sections = Array.from(main.current.querySelectorAll<HTMLElement>('section:not(#layers)'));
+    const heights = sections.map((section) => section.getBoundingClientRect().height);
+    sections.forEach((section, index) => {
+      section.style.containIntrinsicBlockSize = `auto ${heights[index]}px`;
+      section.style.contentVisibility = 'auto';
+    });
+
+    // WebKit still restyles offscreen cards when a modal releases inert.
+    // Keep distant grids inert until the first exit frame has painted.
+    const distant = new Set<Element>();
+    const visibility = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) distant.delete(target);
+        else distant.add(target);
+      }
+    });
+    let frame = 0;
+    const held = new Set<HTMLElement>();
+    const release = () => {
+      held.forEach((grid) => {
+        grid.inert = false;
+      });
+      held.clear();
+    };
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      for (const section of sections) {
+        const grid = section.lastElementChild;
+        if (!(grid instanceof HTMLElement) || !distant.has(section)) continue;
+        if (section.inert && !grid.inert) {
+          grid.inert = true;
+          held.add(grid);
+        }
+      }
+      if (held.size && !sections.some((section) => section.inert)) {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(release);
+        });
+      }
+    });
+    for (const section of sections) {
+      visibility.observe(section);
+      observer.observe(section, { attributeFilter: ['inert'] });
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      visibility.disconnect();
+      release();
+    };
+  }, []);
+
   return (
     <LogProvider>
       <ThemeColorMeta />
@@ -65,7 +124,7 @@ export default function Playground() {
           </div>
         </nav>
 
-        <main className="max-w-6xl mx-auto px-4 py-8 flex flex-col gap-12 !min-h-0">
+        <main ref={main} className="max-w-6xl mx-auto px-4 py-8 flex flex-col gap-12 !min-h-0">
           <Intro />
           <Basics />
           <Gestures />
@@ -120,7 +179,8 @@ function Intro() {
 /* Basics -------------------------------------------------------------------------------- */
 
 function Basics() {
-  const logged = useLogged('basic');
+  // Logging onRelease would opt this demo out of native scrolling on touch screens.
+  const { onOpenChange, onClose, onAnimationEnd } = useLogged('basic');
   return (
     <Section id="basics" title="Basics" intro="The everyday drawer. Try every way of opening and closing it.">
       <Scenario
@@ -135,7 +195,9 @@ function Basics() {
         ]}
       >
         <Sheet
-          {...logged}
+          onOpenChange={onOpenChange}
+          onClose={onClose}
+          onAnimationEnd={onAnimationEnd}
           trigger={<Open />}
           title="Default drawer"
           description="Swipe down, tap outside or press Escape."
@@ -223,7 +285,7 @@ function DefaultOpen() {
 
 function Gestures() {
   const log = useLog();
-  const [progress, setProgress] = React.useState(0);
+  const progress = React.useRef<HTMLDivElement>(null);
   return (
     <Section
       id="gestures"
@@ -245,11 +307,20 @@ function Gestures() {
         <Sheet
           trigger={<Open />}
           title="Drag me"
+          driver="auto"
           className="h-[70%]"
-          onDrag={(_, percentage) => setProgress(percentage)}
-          onRelease={(_, open) => log('gestures', `onRelease(open=${open})`)}
+          onDrag={(_, percentage) => {
+            const value = Math.round(percentage * 100) + '%';
+            if (progress.current && progress.current.textContent !== value) progress.current.textContent = value;
+          }}
+          onRelease={(_, open) => {
+            if (open && progress.current) progress.current.textContent = '0%';
+            log('gestures', `onRelease(open=${open})`);
+          }}
         >
-          <div className="text-5xl font-semibold tabular-nums">{Math.round(progress * 100)}%</div>
+          <div ref={progress} className="text-5xl font-semibold tabular-nums">
+            0%
+          </div>
           <p className="text-sm text-zinc-500 mt-2">dragged toward closed</p>
         </Sheet>
       </Scenario>
@@ -260,7 +331,7 @@ function Gestures() {
         tags={['Touch', 'Mouse']}
         checks={[
           'Pull up past the top: it stretches a little, with resistance, then springs back',
-          'It never stretches more than about 24px',
+          'Each extra inch moves the drawer less. Drag back to your starting point to undo the stretch.',
         ]}
       >
         <Sheet trigger={<Open />} title="Pull me up" className="h-[60%]" />
@@ -468,6 +539,7 @@ function SnapPoints() {
           'Opens at 148px, with the page undimmed and still usable',
           'Drag up slowly: settles on 355px, then full height',
           'A hard flick up from the bottom one skips straight to full',
+          'From full height, flick down to close or drag slowly to a lower stop',
           'Only the full height dims the page',
           'Drag down from 148px closes',
         ]}
@@ -536,6 +608,17 @@ function SnapPoints() {
       >
         <ControlledSnap />
       </Scenario>
+      <Scenario
+        n="4.8"
+        title="Scroll at every snap point"
+        tags={['Touch', 'Mouse', 'Keyboard']}
+        checks={[
+          'Scroll to the last row while the drawer stays at its current height',
+          'Tap the handle to resize. The Done button stays below the list at each stop.',
+        ]}
+      >
+        <ScrollableSnap />
+      </Scenario>
     </Section>
   );
 }
@@ -572,6 +655,39 @@ function SnapDemo({
     >
       <Filler paragraphs={long ? 30 : 4} />
     </Sheet>
+  );
+}
+
+function ScrollableSnap() {
+  const [snap, setSnap] = React.useState<SnapPoint | null>('240px');
+  return (
+    <Drawer.Root
+      snapPoints={['240px', '400px', 1]}
+      activeSnapPoint={snap}
+      setActiveSnapPoint={setSnap}
+      expandOnScroll={false}
+    >
+      <Open />
+      <Drawer.Portal>
+        <Drawer.Overlay className="fixed inset-0 bg-black/40" />
+        <Drawer.Content className="fixed inset-x-0 bottom-0 h-full max-h-[95%] rounded-t-xl bg-white">
+          <div className="flex flex-col max-h-full" style={{ height: typeof snap === 'string' ? snap : '100%' }}>
+            <Drawer.Handle className="my-3 shrink-0" />
+            <Drawer.Title className="px-5 pb-3 font-semibold">Saved places</Drawer.Title>
+            <ol className="min-h-0 flex-1 overflow-y-auto px-5" aria-label="Places">
+              {Array.from({ length: 50 }, (_, i) => (
+                <li className="border-t py-3" key={i}>
+                  Place {i + 1}
+                </li>
+              ))}
+            </ol>
+            <div className="shrink-0 border-t p-3">
+              <Drawer.Close className="w-full rounded-lg bg-zinc-900 py-2 text-white">Done</Drawer.Close>
+            </div>
+          </div>
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
   );
 }
 
@@ -657,12 +773,15 @@ function Nesting() {
         title="Scaled background + nested"
         tags={['iOS']}
         checks={[
-          'The page scales back and rounds; the parent drawer steps back again for the child',
-          'Everything returns to normal after closing both',
+          'The page and all open drawers step back together at each level',
+          'Closing each drawer restores the previous scale',
         ]}
       >
         <Sheet trigger={<Open />} title="Parent" shouldScaleBackground className="h-[96%]">
           <Sheet nested trigger={<Open>Open child</Open>} title="Child" className="h-[94%]">
+            <Sheet nested trigger={<Open>Open grandchild</Open>} title="Grandchild" className="h-[92%]">
+              <CloseRow />
+            </Sheet>
             <CloseRow />
           </Sheet>
         </Sheet>

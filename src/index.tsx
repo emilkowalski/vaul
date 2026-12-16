@@ -25,16 +25,30 @@ import {
   type DrawerContentState,
   type DrawerTriggerProps as PrimitiveTriggerOptions,
 } from '@ui-sdk/react/drawer';
-import { createPortal } from 'react-dom';
-import { ScaledBackground } from './background';
+import { createPortal, flushSync } from 'react-dom';
+import { NestedBackground, ScaledBackground } from './background';
 import { adoptDrawerStyles, frameToContainer, keepInsets, wantsContainerBox } from './container-frame';
 import { NESTED_DISPLACEMENT } from './constants';
 import { retainDragGate } from './drag-gate';
 import { closestInPath, originalTarget } from './events';
 import { retainForeignLayers } from './foreign-layers';
-import { capHeight, followKeyboard } from './keyboard';
-import { mixOpacity, mixTranslate, retainSpringKeyframes } from './spring-keyframes';
-import { catchInPlace, closeOutOfSight } from './swipe-away';
+import { capHeight, followKeyboard, isIOS } from './keyboard';
+import {
+  alignRelease,
+  captureInterruptedEntry,
+  expectExit,
+  mixOpacity,
+  mixTranslate,
+  retainSpringKeyframes,
+} from './spring-keyframes';
+import {
+  catchInPlace,
+  closeOutOfSight,
+  endAtOpen,
+  guardOutsideDrag,
+  nativeDragProgress,
+  stretchPastOpen,
+} from './swipe-away';
 import type { DrawerDirection, SnapPoint } from './types';
 import {
   asChildProps,
@@ -43,7 +57,7 @@ import {
   renderWith,
   stateAttribute,
   useIsomorphicLayoutEffect,
-  useWindowWidth,
+  useWindowDimension,
 } from './utils';
 import './style.css';
 
@@ -69,6 +83,7 @@ export type PointerDownOutsideEvent = CustomEvent<{ originalEvent: PointerEvent 
 export type FocusOutsideEvent = CustomEvent<{ originalEvent: FocusEvent }>;
 
 type DrawerContextValue = {
+  sideways: boolean;
   direction: DrawerDirection;
   snapPoints: SnapPoint[] | undefined;
   handleOnly: boolean;
@@ -86,6 +101,7 @@ type DrawerContextValue = {
 };
 
 type DragCallbacks = {
+  swipeExit?: 'default' | 'preserve';
   onDrag?: DialogProps['onDrag'];
   onRelease?: DialogProps['onRelease'];
   /** Whether the drawer is open as of the last render, read once a release has settled. */
@@ -200,14 +216,16 @@ export type DialogProps = {
   /** Runs once a drag has been let go and the drawer has decided, with whether it stays open. */
   onRelease?: (event: React.PointerEvent<HTMLDivElement>, open: boolean) => void;
   /**
-   * How the drawer moves. `"scroll-snap"` moves a bottom drawer with the browser's own scrolling,
+   * How the drawer moves. `"scroll-snap"` moves the drawer with the browser's own scrolling,
    * so a touch drag runs off the main thread. `"pointer"` follows touch, mouse and pen from
-   * JavaScript. `"auto"` picks scroll snap for a bottom drawer on touch screens.
-   * @default 'auto' for a plain modal bottom drawer. 'pointer' with `snapPoints`, `container`,
-   * `physics`, `onDrag`, `onRelease` or `handleOnly`, or when `modal` isn't `true`.
+   * JavaScript. `"auto"` uses native scrolling on iOS for every edge and on other touch screens for bottom drawers.
+   * With native scrolling, drag callbacks receive pointer events synthesized
+   * from touch samples. Release is reported when the browser settles.
+   * @default 'auto' for a plain modal drawer. 'pointer' with `snapPoints`, `container`,
+   * `physics`, `onDrag`, `onRelease` or `handleOnly`, or when `dismissible` is `false` or `modal` isn't `true`.
    */
   driver?: DrawerDriver;
-  /** Tunes the drawer's spring, fling and rubber band. Starts from `sheetPhysics.ios`. */
+  /** Tunes the drawer's spring, fling and rubber band. Pass `sheetPhysics.ios` for the SDK defaults. */
   physics?: Partial<SheetPhysics>;
   /** At or below this snap point the page stays usable and undimmed. Overrides `fadeFromIndex`. */
   modalAbove?: SnapPoint;
@@ -262,7 +280,9 @@ export type DialogProps = {
 
 export type DrawerRootProps = DialogProps;
 
-const RootContext = React.createContext(false);
+// null outside a drawer, zero for an unscaled stack, otherwise the number
+// of levels already scaling the page.
+const RootContext = React.createContext<number | null>(null);
 
 export function Root(props: DialogProps) {
   const {
@@ -275,7 +295,7 @@ export function Root(props: DialogProps) {
     direction = 'bottom',
     dismissible = true,
     modal = true,
-    snapPoints,
+    snapPoints: providedPoints,
     activeSnapPoint,
     setActiveSnapPoint,
     fadeFromIndex,
@@ -303,7 +323,15 @@ export function Root(props: DialogProps) {
     ...rest
   } = props;
 
-  const isNested = React.useContext(RootContext);
+  const snapPoints = React.useMemo(() => {
+    if (!providedPoints?.length) return providedPoints;
+    const fractions = providedPoints.every((point) => typeof point === 'number' && point <= 1);
+    const pixels = providedPoints.every((point) => typeof point === 'number' && point > 1);
+    if (!fractions && !pixels) return providedPoints;
+    return [...providedPoints].sort((a, b) => Number(a) - Number(b));
+  }, [providedPoints]);
+  const parentDepth = React.useContext(RootContext);
+  const backgroundDepth = parentDepth === null ? Number(shouldScaleBackground) : parentDepth ? parentDepth + 1 : 0;
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
   const open = openProp ?? uncontrolledOpen;
   // Whether the drawer is on screen, which stays true while it animates out.
@@ -335,6 +363,14 @@ export function Root(props: DialogProps) {
     onOpenChange?.(next, details);
     if (details.canceled) return;
 
+    drag.current.swipeExit = !next && details.reason === 'swipe' ? (physics ? 'preserve' : 'default') : undefined;
+    // A controlled drawer can refuse the swipe. Once its first frame has
+    // passed, a later close must not restart that abandoned release.
+    if (drag.current.swipeExit && openProp !== undefined) {
+      requestAnimationFrame(() => {
+        drag.current.swipeExit = undefined;
+      });
+    }
     if (openProp === undefined) {
       setUncontrolledOpen(next);
     }
@@ -357,12 +393,17 @@ export function Root(props: DialogProps) {
   const handleSnapPointChange = (primitivePoint: SnapPoint, details: SnapPointChangeDetails) => {
     // Back to the value the app passed, like `'200'` for UI SDK's `'200px'`.
     const snapPoint = fromPrimitive(snapPoints, primitivePoint);
-    onSnapPointChange?.(snapPoint, details);
-    if (!details.canceled) {
+    const notify = () => {
+      onSnapPointChange?.(snapPoint, details);
+      if (details.canceled) return;
       reportedSnapPoint.current = snapPoint;
       setRestingSnapPoint(snapPoint);
       setActiveSnapPoint?.(snapPoint);
-    }
+    };
+    // UI SDK reads the controlled point again on release. If React hasn't
+    // committed it yet the sheet springs back, then starts a third spring.
+    if (details.reason === 'swipe' && activeSnapPoint !== undefined && details.event) flushSync(notify);
+    else notify();
   };
 
   // Like Radix, the portal's own container wins over the root's, and its `null` means `<body>`.
@@ -374,12 +415,41 @@ export function Root(props: DialogProps) {
     !snapPoints?.length ||
     resolvedModalAbove === undefined ||
     snapPoints.indexOf(currentSnapPoint as SnapPoint) > snapPoints.indexOf(resolvedModalAbove);
-  const resolvedPhysics = snapToSequentialPoint ? { ...physics, skipSnapPoints: false } : physics;
+  // From the highest stop, a v1-style 2px/ms flick over about a fifth
+  // of the drawer should reach closed even on a tall screen. The SDK
+  // projects velocity by rate / (1 - rate), normally just 99ms.
+  const canFlickClosed =
+    open &&
+    dismissible &&
+    !snapToSequentialPoint &&
+    !physics &&
+    snapPoints &&
+    snapPoints.length > 1 &&
+    currentSnapPoint === snapPoints[snapPoints.length - 1];
+  const screenSize = useWindowDimension(
+    canFlickClosed ? (direction === 'left' || direction === 'right' ? 'width' : 'height') : null,
+  );
+  const projection = screenSize && currentSnapPoint != null ? snapProjection(currentSnapPoint, screenSize) : 0;
 
-  // Native scrolling can't report drags frame by frame, stop at points that leave the page usable,
-  // take custom physics, or be clipped to a container, so those drawers move from JavaScript.
+  // Approximate v1's logarithmic pull with the SDK's pointer curve.
+  // At 100px and 300px the two curves agree to within a pixel.
+  const resolvedPhysics = React.useMemo(
+    () => ({
+      rubberBand: 0.55,
+      rubberBandDimension: 36,
+      ...(projection && { projectionRate: projection / (projection + 1) }),
+      ...physics,
+      ...(snapToSequentialPoint && { skipSnapPoints: false }),
+    }),
+    [physics, projection, snapToSequentialPoint],
+  );
+
+  // Preserve native pointer events for existing drag callbacks by default.
+  // Explicit auto or scroll-snap opts into passive touch tracking instead.
+  // The scroll driver only reports refused swipes through negative
+  // scrollTop, which browsers can clamp to zero at the first stop.
   const needsPointer =
-    direction !== 'bottom' ||
+    !dismissible ||
     modal !== true ||
     !!snapPoints?.length ||
     !!resolvedContainer ||
@@ -388,7 +458,20 @@ export function Root(props: DialogProps) {
     !!onRelease;
   const resolvedDriver = handleOnly ? 'pointer' : driver ?? (needsPointer ? 'pointer' : 'auto');
 
+  // UI SDK's native viewport scrolls along local Y. Orient it at the
+  // requested edge on touch screens, keeping the public direction physical.
+  // Chromium projects fling velocity in screen coordinates even when the
+  // scroller is reversed. An upward release can fling a top sheet back open.
+  const nativeEdge =
+    direction !== 'bottom' &&
+    !snapPoints?.length &&
+    !resolvedContainer &&
+    typeof window !== 'undefined' &&
+    (isIOS() || /iP(hone|ad|od)/.test(window.navigator.userAgent)) &&
+    (resolvedDriver === 'scroll-snap' ||
+      (resolvedDriver === 'auto' && window.matchMedia?.('(hover: none) and (pointer: coarse)').matches));
   const context: DrawerContextValue = {
+    sideways: nativeEdge && direction !== 'top',
     direction,
     snapPoints,
     handleOnly,
@@ -410,9 +493,9 @@ export function Root(props: DialogProps) {
       open={open}
       onOpenChange={handleOpenChange}
       onOpenChangeComplete={handleOpenChangeComplete}
-      side={direction}
+      side={nativeEdge ? 'bottom' : direction}
       dismissible={dismissible}
-      modal={modal}
+      modal={present && !open ? false : modal}
       snapPoints={snapPoints?.map(toPrimitive) as PrimitiveSnapPoint[] | undefined}
       snapPoint={
         (activeSnapPoint == null ? activeSnapPoint : toPrimitive(activeSnapPoint)) as
@@ -427,19 +510,21 @@ export function Root(props: DialogProps) {
           | undefined
       }
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
-      driver={resolvedDriver}
+      driver={nativeEdge ? 'scroll-snap' : resolvedDriver}
       physics={resolvedPhysics}
       container={resolvedContainer}
     >
-      <RootContext.Provider value>
+      <RootContext.Provider value={backgroundDepth}>
         <DrawerContext.Provider value={context}>
-          {shouldScaleBackground && !isNested ? (
+          {backgroundDepth === 1 ? (
             <ScaledBackground
               direction={direction}
               present={present}
               setBackgroundColorOnScale={setBackgroundColorOnScale}
               noBodyStyles={noBodyStyles}
             />
+          ) : backgroundDepth > 1 ? (
+            <NestedBackground depth={backgroundDepth} present={present} />
           ) : null}
           {children}
         </DrawerContext.Provider>
@@ -448,10 +533,15 @@ export function Root(props: DialogProps) {
   );
 }
 
-/**
- * The snap point at or below which the page stays undimmed, from `fadeFromIndex`. v1 left the
- * overlay transparent below that index but still blocked the page; now the page stays usable.
- */
+function snapProjection(point: SnapPoint, screenSize: number) {
+  // For content-sized stops the viewport is an upper bound.
+  let size = screenSize;
+  if (typeof point === 'number') size = point <= 1 ? point * screenSize : point;
+  else if (point.endsWith('%')) size = (parseFloat(point) / 100) * screenSize;
+  else if (point.endsWith('px') || Number.isFinite(Number(point))) size = parseFloat(point);
+  return Math.max(99, 0.4 * Math.min(size, screenSize));
+}
+
 /** v1 read a unitless string like `'200'` as pixels; UI SDK needs the unit. */
 function toPrimitive(point: SnapPoint): SnapPoint {
   return typeof point === 'string' && /^\d+(\.\d+)?$/.test(point.trim()) ? `${point.trim()}px` : point;
@@ -461,6 +551,10 @@ function fromPrimitive(snapPoints: SnapPoint[] | undefined, point: SnapPoint): S
   return snapPoints?.find((candidate) => toPrimitive(candidate) === point) ?? point;
 }
 
+/**
+ * The snap point at or below which the page stays undimmed, from `fadeFromIndex`. v1 left the
+ * overlay transparent below that index but still blocked the page; now the page stays usable.
+ */
 function undimmedSnapPoint(snapPoints: SnapPoint[] | undefined, fadeFromIndex: number | undefined) {
   if (!snapPoints || snapPoints.length < 2) return undefined;
   const index = fadeFromIndex ?? snapPoints.length - 1;
@@ -746,6 +840,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     overlayRef,
     modal,
     dismissible,
+    sideways,
   } = useDrawerContext('Content');
   const portal = React.useContext(PortalContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
@@ -753,10 +848,25 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
   // Stable, so a callback ref isn't detached and reattached on every render.
   const composedRef = React.useMemo(
-    () => composeRefs<HTMLDivElement>(ref, contentRef, setContentElement, springContent),
-    [ref],
+    () => composeRefs<HTMLDivElement>(ref, contentRef, setContentElement, sideways ? undefined : springContent),
+    [ref, sideways],
   );
-  const width = useWindowWidth();
+  // A side drawer still lays out in screen coordinates. Give the SDK a
+  // sheet whose local height is the drawer's physical width, including
+  // when responsive styles change that width during rotation.
+  const sheet = sideways ? contentElement?.closest<HTMLElement>('[data-vaul-axis]') : contentElement;
+  useIsomorphicLayoutEffect(() => {
+    if (!sideways || !contentElement || !sheet) return;
+    const size = () => {
+      const width = contentElement.offsetWidth;
+      if (width) sheet.style.height = width + 'px';
+    };
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(contentElement);
+    return () => observer.disconnect();
+  }, [sideways, contentElement, sheet]);
+  const crossSize = useWindowDimension(direction === 'left' || direction === 'right' ? 'height' : 'width');
   const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
 
   Object.assign(dismissHandlers.current, { onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside });
@@ -764,7 +874,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   React.useEffect(retainDragGate, []);
   useHandleOnly(contentElement, handleOnly);
   useDismissCallbacks(contentElement, open, dismissHandlers);
-  useDragCallbacks(contentElement, drag);
+  useDragCallbacks(contentElement, drag, !!drag.current.onDrag || !!drag.current.onRelease);
 
   // Inside a shadow root, the drawer needs Vaul's and UI SDK's styles copied in first.
   useIsomorphicLayoutEffect(() => {
@@ -790,16 +900,55 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   }, [container, contentElement, overlayRef]);
 
   const parents = React.useContext(ParentsContext);
-  const ancestry = React.useMemo(() => [contentRef, ...parents], [parents]);
+  // Stack animations and native scroll timelines belong to the SDK sheet.
+  // On iOS the visible side panel is a descendant of that sheet.
+  const axisRef = React.useRef<HTMLDivElement>(null);
+  const axisSpringRef = React.useMemo(() => composeRefs<HTMLDivElement>(axisRef, springContent), []);
+  const ancestry = React.useMemo(() => [sideways ? axisRef : contentRef, ...parents], [sideways, parents]);
+
+  // Only the front drawer should drive the stack. Between its entrance spring
+  // and its scroll timeline, an older timeline can otherwise win for one frame.
+  useIsomorphicLayoutEffect(() => {
+    if (!open || parents.length < 2) return;
+    const restore: Array<() => void> = [];
+    for (const { current } of parents.slice(1)) {
+      if (!current) continue;
+      for (const animation of current.getAnimations?.() ?? []) {
+        const source = (animation.timeline as { source?: Element } | null)?.source;
+        if (!source || !parents.some((parent) => parent.current?.parentElement === source)) continue;
+        const effect = animation.effect as KeyframeEffect | null;
+        if (effect?.target !== current || effect.getKeyframes()[0]?.['--drawer-stack'] === undefined) continue;
+        // Detaching a live scroll timeline's target can crash WebKit when
+        // another sheet starts animating the same ancestor.
+        const frames = effect.getKeyframes();
+        effect.setKeyframes([]);
+        restore.push(() => effect.setKeyframes(frames));
+      }
+    }
+    return () => restore.forEach((reset) => reset());
+  }, [open, parents]);
+
+  // Snap points and cancelled swipes don't run the close effect. Check
+  // once when the SDK drops data-dragging, before the next paint.
+  useIsomorphicLayoutEffect(() => {
+    if (!contentElement || !open) return;
+    const observer = new MutationObserver(() => {
+      if (contentElement.dataset.driver !== 'pointer' || contentElement.hasAttribute('data-dragging')) return;
+      alignRelease(contentElement, overlayRef.current, contentElement.getAnimations(), parents, 'settle');
+    });
+    observer.observe(contentElement, { attributes: true, attributeFilter: ['data-dragging'] });
+    return () => observer.disconnect();
+  }, [open, contentElement, overlayRef, parents]);
 
   // Runs before UI SDK hears of the close, which happens in the root's own layout effect.
   useIsomorphicLayoutEffect(() => {
-    if (!contentElement || open) return;
-    holdExit(contentElement);
+    if (!sheet || open) return;
+    holdExit(sheet, overlayRef.current, parents, drag.current.swipeExit);
+    drag.current.swipeExit = undefined;
     // The drawers below step forward again. UI SDK does this itself, except when native scrolling
     // swiped the drawer away: its scroll drives them there, and once it's gone they'd jump back.
     parents.forEach(({ current }, depth) => current?.style.setProperty('--drawer-stack', String(depth)));
-  }, [contentElement, open, parents]);
+  }, [sheet, open, parents, drag, overlayRef]);
 
   // In a layout effect, so it's cleaned up as the exit starts.
   useIsomorphicLayoutEffect(() => {
@@ -811,11 +960,18 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   }, [contentElement, direction]);
 
   useIsomorphicLayoutEffect(() => {
-    if (contentElement && open && direction === 'bottom') {
-      const stops = [catchInPlace(contentElement), dismissible ? closeOutOfSight(contentElement) : null];
+    if (contentElement && open && contentElement.dataset.driver === 'scroll-snap') {
+      const stops = [
+        guardOutsideDrag(contentElement),
+        endAtOpen(contentElement),
+        // Explicitly non-dismissible drawers keep the browser's elastic overscroll; see style.css.
+        dismissible ? stretchPastOpen(contentElement) : null,
+        catchInPlace(contentElement),
+        dismissible ? closeOutOfSight(contentElement) : null,
+      ];
       return () => stops.forEach((stop) => stop?.());
     }
-  }, [contentElement, open, direction, dismissible]);
+  }, [contentElement, open, direction, dismissible, drag]);
 
   // Its viewport stays until the exit is over. A swipe that starts on it would scroll the drawer
   // below out of sight without that drawer hearing of a finger, and so without closing it.
@@ -832,6 +988,10 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
   const inlineStyle = React.useRef(style);
   inlineStyle.current = style;
 
+  const staysMounted = keepMounted ?? (!!forceMount || portal.forceMount);
+  // Only a retained drawer needs measuring again when reopened. Recreating the
+  // measurement clone at release forces layout on the first frame of the exit.
+  const retainedOpen = staysMounted && open;
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement) return;
@@ -841,6 +1001,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
     let frame = 0;
     const onResize = () => {
       cancelAnimationFrame(frame);
+      if (contentElement.parentElement?.hasAttribute('data-vaul-keyboard-frame')) return;
       frame = requestAnimationFrame(() => {
         restore?.();
         restore = keepInsets(contentElement, direction, inlineStyle.current);
@@ -858,8 +1019,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       cancelAnimationFrame(frame);
       restore?.();
     };
-    // Measured again on each open, for offsets that changed while it was closed.
-  }, [contentElement, direction, open, container]);
+  }, [contentElement, direction, retainedOpen, container]);
 
   const resolvedInitialFocus =
     initialFocus ??
@@ -942,43 +1102,64 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       });
     };
   }, []);
-  const resolvedFinalFocus = finalFocus ?? (onCloseAutoFocus ? 'none' : undefined);
+  const keepNextDialog = React.useCallback(() => {
+    const active = deepActiveElement();
+    if (!(active instanceof HTMLElement) || containsDeep(lastContent.current, active)) return null;
+    return active.closest('dialog, [role="dialog"], [role="alertdialog"]') ? active : null;
+  }, []);
+  const resolvedFinalFocus = finalFocus ?? (onCloseAutoFocus ? 'none' : keepNextDialog);
 
+  const render = renderWith('div', element, stateAttribute, slotOf(props));
   return (
     <DrawerContent
       data-vaul-drawer=""
       data-vaul-drawer-direction={direction}
       data-vaul-snap-points={snapPoints && snapPoints.length > 0 ? 'true' : 'false'}
       data-vaul-custom-container={container ? 'true' : 'false'}
+      data-vaul-non-dismissible={dismissible ? undefined : ''}
       data-vaul-handle-only={handleOnly ? '' : undefined}
       data-vaul-delayed-snap-points="false"
       data-vaul-animate="true"
       {...props}
-      ref={composedRef}
+      ref={sideways ? axisSpringRef : composedRef}
       style={(state: DrawerContentState) => ({
         // How much smaller a drawer gets per drawer stacked above it, as in v1.
-        ...({ '--vaul-nested-scale-step': width ? NESTED_DISPLACEMENT / width : 0 } as React.CSSProperties),
+        ...({ '--vaul-nested-scale-step': crossSize ? NESTED_DISPLACEMENT / crossSize : 0 } as React.CSSProperties),
         ...style,
       })}
       container={container}
-      keepMounted={keepMounted ?? (!!forceMount || portal.forceMount)}
+      keepMounted={staysMounted}
       initialFocus={resolvedInitialFocus}
       finalFocus={resolvedFinalFocus}
-      render={renderWith('div', element, stateAttribute, slotOf(props))}
+      render={
+        sideways
+          ? (part, state) => (
+              <div ref={part.ref} data-vaul-axis={direction}>
+                <div data-vaul-upright="">
+                  {render({ ...part, ref: composedRef, 'data-driver': 'scroll-snap' }, state)}
+                </div>
+              </div>
+            )
+          : render
+      }
     >
       <ParentsContext.Provider value={ancestry}>{content}</ParentsContext.Provider>
     </DrawerContent>
   );
 });
 
-/**
- * Keeps a drawer on screen until its release spring has carried it off. UI SDK waits for
- * animations that start as the drawer closes, but it backdates a swipe's spring to the touch that
- * let go, so the spring looks like an older animation and the drawer would vanish mid-swipe. This
- * starts an animation that changes nothing and lasts as long as the spring has left.
- */
-function holdExit(content: HTMLElement) {
-  const left = (content.getAnimations?.() ?? []).map(({ effect, playState }) => {
+function holdExit(
+  content: HTMLElement,
+  overlay: HTMLElement | null,
+  parents: React.ContextType<typeof ParentsContext>,
+  swipe?: DragCallbacks['swipeExit'],
+) {
+  const animations = content.getAnimations?.() ?? [];
+  if (swipe && alignRelease(content, overlay, animations, parents, swipe)) return;
+  if (!swipe) expectExit(content);
+  captureInterruptedEntry(content, animations);
+  // Native exits may already be running when UI SDK starts waiting for animations.
+  const left = animations.map(({ effect, playState }) => {
     const timing = effect?.getComputedTiming();
     const end = Number(timing?.endTime);
     return playState === 'running' && Number.isFinite(end) ? end - Number(timing?.localTime ?? 0) : 0;
@@ -1108,22 +1289,35 @@ function asContentEvent(event: PointerEvent, content: HTMLElement) {
  * a drag, so the percentage dragged is read from it rather than computed again. The listeners sit
  * on the window because UI SDK prevents the release event, which keeps it from React handlers.
  */
-function useDragCallbacks(content: HTMLElement | null, drag: React.RefObject<DragCallbacks>) {
+function useDragCallbacks(content: HTMLElement | null, drag: React.RefObject<DragCallbacks>, enabled: boolean) {
   React.useEffect(() => {
-    if (!content) return;
+    if (!content || !enabled) return;
+    if (content.dataset.driver === 'scroll-snap') return trackNativeDrag(content, drag);
     let dragging = false;
-
-    const onMove = (event: PointerEvent) => {
-      if (!content.hasAttribute('data-dragging')) return;
-      dragging = true;
+    let pending: PointerEvent | null = null;
+    const painted = new MutationObserver(() => {
+      if (!pending) return;
+      const event = pending;
+      pending = null;
       const progress = parseFloat(content.style.getPropertyValue('--drawer-progress'));
-      if (!Number.isNaN(progress)) {
+      if (Number.isFinite(progress)) {
         drag.current.onDrag?.(asContentEvent(event, content), Math.min(1, Math.max(0, 1 - progress)));
       }
+    });
+    const onMove = (event: PointerEvent) => {
+      if (!drag.current.onDrag && !drag.current.onRelease) return;
+      if (!content.hasAttribute('data-dragging')) return;
+      if (drag.current.onDrag) {
+        if (!dragging) painted.observe(content, { attributes: true, attributeFilter: ['style'] });
+        pending = event;
+      }
+      dragging = true;
     };
     const onEnd = (event: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
+      painted.disconnect();
+      pending = null;
       // The drawer decides whether to close in its own release handler, which on touch can run
       // after this one, and the owner of a controlled drawer may refuse. Report what happened once
       // that's settled: a frame later, the open state has re-rendered.
@@ -1137,11 +1331,98 @@ function useDragCallbacks(content: HTMLElement | null, drag: React.RefObject<Dra
     view.addEventListener('pointerup', onEnd, { passive: true });
     view.addEventListener('pointercancel', onEnd, { passive: true });
     return () => {
+      painted.disconnect();
       view.removeEventListener('pointermove', onMove);
       view.removeEventListener('pointerup', onEnd);
       view.removeEventListener('pointercancel', onEnd);
     };
-  }, [content, drag]);
+  }, [content, drag, enabled]);
+}
+
+/**
+ * When native scrolling takes over it cancels the pointer stream. Observe
+ * the sheet's own scroll position passively, never the scrolling form inside.
+ * The browser chooses the final snap after touchend, so report the release
+ * once that decision is visible, including a controlled refusal.
+ */
+function trackNativeDrag(content: HTMLElement, drag: React.RefObject<DragCallbacks>) {
+  const host = content.closest<HTMLElement>('[data-slot="drawer-viewport"]');
+  const view = content.ownerDocument.defaultView;
+  if (!host || !view) return;
+  let finger: Touch | undefined;
+  let dragging = false;
+  let released: Touch | undefined;
+  let timer = 0;
+
+  const pointer = (touch: Touch, type: 'pointermove' | 'pointerup') => {
+    const event = new view.PointerEvent(type, {
+      pointerType: 'touch',
+      pointerId: touch.identifier,
+      isPrimary: true,
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      screenX: touch.screenX,
+      screenY: touch.screenY,
+      buttons: type === 'pointermove' ? 1 : 0,
+    });
+    Object.defineProperty(event, 'target', { value: touch.target });
+    return asContentEvent(event, content);
+  };
+  const finish = () => {
+    view.clearTimeout(timer);
+    const touch = released;
+    released = undefined;
+    if (touch) drag.current.onRelease?.(pointer(touch, 'pointerup'), drag.current.open);
+  };
+  const settle = () => {
+    if (!released) return;
+    view.clearTimeout(timer);
+    timer = view.setTimeout(finish, 0);
+  };
+  const waitForRest = () => {
+    // Older WebKit has no scrollend. There may also be no more motion
+    // after a finger is lifted exactly at a stop.
+    view.clearTimeout(timer);
+    timer = view.setTimeout(finish, 150);
+  };
+  const start = () => {
+    finish();
+    finger = undefined;
+    dragging = false;
+  };
+  const move = (event: TouchEvent) => {
+    finger = event.touches.length === 1 ? event.touches[0] : undefined;
+  };
+  const scroll = () => {
+    if (released) return waitForRest();
+    if (!finger) return;
+    dragging = true;
+    if (!drag.current.onDrag) return;
+    drag.current.onDrag(pointer(finger, 'pointermove'), nativeDragProgress(host, content));
+  };
+  const end = (event: TouchEvent) => {
+    if (dragging && finger) {
+      released = event.changedTouches[0] ?? finger;
+      waitForRest();
+    }
+    finger = undefined;
+    dragging = false;
+  };
+  content.addEventListener('touchstart', start, { passive: true });
+  content.addEventListener('touchmove', move, { passive: true });
+  content.addEventListener('touchend', end, { passive: true });
+  content.addEventListener('touchcancel', end, { passive: true });
+  host.addEventListener('scroll', scroll, { passive: true });
+  host.addEventListener('scrollend', settle);
+  return () => {
+    content.removeEventListener('touchstart', start);
+    content.removeEventListener('touchmove', move);
+    content.removeEventListener('touchend', end);
+    content.removeEventListener('touchcancel', end);
+    host.removeEventListener('scroll', scroll);
+    host.removeEventListener('scrollend', settle);
+    finish();
+  };
 }
 
 export type HandleProps = React.ComponentPropsWithoutRef<'div'> & {

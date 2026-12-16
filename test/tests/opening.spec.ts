@@ -56,3 +56,40 @@ for (const query of ['', '?native']) {
     expect(parseFloat(drawer.first.split(' ')[1]!)).toBeLessThanOrEqual(height + 1);
   });
 }
+
+test('Escape during entry closes from the current position', async ({ page }) => {
+  await page.goto('/with-scaled-background');
+  await page.waitForLoadState('networkidle');
+  const content = page.getByTestId('content');
+  // Pause in the page. A round trip to the runner can outlast the entire entry on WebKit.
+  const start = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement) => {
+    trigger.click();
+    for (let frame = 0; frame < 10; frame++) {
+      await new Promise(requestAnimationFrame);
+      const el = document.querySelector('[data-vaul-drawer]');
+      const animation = el
+        ?.getAnimations()
+        .find((item) => (item.effect as KeyframeEffect).getKeyframes().some((frame) => frame.translate));
+      if (!el || !animation || Number(animation.currentTime) < 16) continue;
+      animation.pause();
+      animation.currentTime = 65;
+      return el.getBoundingClientRect().top;
+    }
+    throw new Error('Missing opening animation');
+  });
+  const position = await content.evaluateHandle((el) => {
+    const frames: number[] = [];
+    const watch = new MutationObserver(() => {
+      if (el.hasAttribute('data-open')) return;
+      frames.push(el.getBoundingClientRect().top);
+      watch.disconnect();
+    });
+    watch.observe(el, { attributes: true, attributeFilter: ['data-open'] });
+    return frames;
+  });
+  await page.keyboard.press('Escape');
+  await expect(content).toBeHidden();
+  const values = await position.jsonValue();
+  expect(values).toHaveLength(1);
+  expect(Math.abs(values[0] - start)).toBeLessThan(3);
+});

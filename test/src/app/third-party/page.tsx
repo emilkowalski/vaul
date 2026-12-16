@@ -8,9 +8,18 @@ import { Drawer } from 'vaul';
 
 export default function Page() {
   const [fruit, setFruit] = useState('apple');
+  const [nextOpen, setNextOpen] = useState(false);
   const [clicks, setClicks] = useState(0);
   return (
     <div className="min-h-screen bg-white p-8 flex justify-center items-center">
+      <Popover.Root open={nextOpen} onOpenChange={setNextOpen}>
+        <Popover.Anchor />
+        <Popover.Portal>
+          <Popover.Content aria-label="Next step" className="bg-white p-3">
+            <Popover.Close>Finish</Popover.Close>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
       <Drawer.Root>
         <Drawer.Trigger data-testid="trigger">Open Drawer</Drawer.Trigger>
         <Drawer.Portal>
@@ -91,6 +100,7 @@ export default function Page() {
                 </AlertDialog.Portal>
               </AlertDialog.Root>
             </div>
+            <Drawer.Close onClick={() => setNextOpen(true)}>Continue in popover</Drawer.Close>
           </Drawer.Content>
         </Drawer.Portal>
       </Drawer.Root>

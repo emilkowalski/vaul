@@ -67,6 +67,22 @@ test.describe('Callbacks', () => {
     await expect(page.getByTestId('last-drag')).toHaveText('none');
   });
 
+  test('an explicit false no-drag attribute permits a swipe', async ({ page }, info) => {
+    const area = page.getByTestId('no-drag');
+    await area.evaluate((el) => el.setAttribute('data-vaul-no-drag', 'false'));
+    const height = (await page.getByTestId('content').boundingBox())!.height;
+    await swipe(page, area, { dy: height * 0.8, duration: 350, pointer: pointerFor(info) });
+    await expect(page.getByTestId('content')).toBeHidden();
+  });
+
+  test('one outside press sends a single close request', async ({ page }) => {
+    await page.mouse.click(10, 10);
+    await expect(page.getByTestId('content')).toBeHidden();
+    const entries = await log(page);
+    expect(entries.filter((entry) => entry.startsWith('openChange:false'))).toHaveLength(1);
+    expect(entries.filter((entry) => entry === 'close')).toHaveLength(1);
+  });
+
   test('still drags from the body after a press inside data-vaul-no-drag', async ({ page }, testInfo) => {
     await swipe(page, page.getByTestId('no-drag'), { dy: 100, duration: 200, pointer: pointerFor(testInfo) });
     await page.waitForTimeout(300);
@@ -98,4 +114,32 @@ test.describe('handleOnly', () => {
     await swipe(page, page.getByTestId('handle'), { dy: 450, duration: 400, pointer: pointerFor(testInfo) });
     await expect(page.getByTestId('content')).toBeHidden();
   });
+});
+
+test('the drag readout matches the last painted position when held still', async ({ page }, info) => {
+  await page.goto('/playground?clean');
+  await page.waitForLoadState('networkidle');
+  const card = page
+    .locator('div.rounded-xl')
+    .filter({ has: page.getByRole('heading', { name: 'Drag tracking and release' }) });
+  await card.getByRole('button').last().click();
+  const content = page.locator('[data-vaul-drawer][data-open]').last();
+  await waitForRest(content);
+  const samples = await content.evaluateHandle((node) => {
+    const values: number[] = [];
+    const readout = node.querySelector('.tabular-nums')!;
+    new MutationObserver(() => {
+      if (!node.hasAttribute('data-dragging')) return;
+      const progress = parseFloat((node as HTMLElement).style.getPropertyValue('--drawer-progress'));
+      if (Number.isFinite(progress))
+        queueMicrotask(() => values.push(Math.round(100 * (1 - progress)) - parseInt(readout.textContent!)));
+    }).observe(node, { attributes: true, attributeFilter: ['style'] });
+    return values;
+  });
+  await swipe(page, content, { dy: 65, duration: 260, holdBeforeRelease: 150, pointer: pointerFor(info) });
+  const values = await samples.jsonValue();
+  expect(values.length).toBeGreaterThan(2);
+  expect(values.at(-1)).toBe(0);
+  await waitForRest(content);
+  await expect(content.locator('.tabular-nums')).toHaveText('0%');
 });

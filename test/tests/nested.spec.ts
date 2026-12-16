@@ -30,6 +30,7 @@ test.describe('Nested drawers', () => {
 
   test('Escape closes only the nested drawer', async ({ page }) => {
     await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => getComputedStyle(document.scrollingElement!).overflowY)).toBe('hidden');
     await expect(page.getByTestId('nested-content')).toBeHidden();
     await expect(page.getByTestId('content')).toBeVisible();
     await waitForRest(page.getByTestId('content'));
@@ -39,6 +40,7 @@ test.describe('Nested drawers', () => {
 
   test('Close inside the nested drawer closes only that drawer', async ({ page }) => {
     await page.getByTestId('nested-close').click();
+    await expect(page.getByTestId('nested-changes')).toHaveText('true,false');
     await expect(page.getByTestId('nested-content')).toBeHidden();
     await expect(page.getByTestId('content')).toBeVisible();
   });
@@ -49,4 +51,135 @@ test.describe('Nested drawers', () => {
     await expect(nested).toBeHidden();
     await expect(page.getByTestId('content')).toBeVisible();
   });
+});
+
+test('a nested drawer with snap points leaves the parent at its partial stop', async ({ page }) => {
+  await page.goto('/nested-drawers?snaps');
+  await openDrawer(page);
+  const parent = page.getByTestId('content');
+  const top = (await parent.boundingBox())!.y;
+  expect(Math.abs(top - page.viewportSize()!.height * 0.25)).toBeLessThan(2);
+  await page.getByTestId('nested-trigger').dispatchEvent('click');
+  const child = page.getByTestId('nested-content');
+  await expect(child).toBeVisible();
+  await waitForRest(child);
+  await waitForRest(parent);
+  expect((await parent.boundingBox())!.y).toBeGreaterThan(top - 30);
+  await page.getByTestId('nested-close').dispatchEvent('click');
+  await expect(child).toBeHidden();
+  await waitForRest(parent);
+  expect(Math.abs((await parent.boundingBox())!.y - top)).toBeLessThan(2);
+});
+
+test('a nested flick brings the parent forward in step with the child', async ({ page }) => {
+  await page.goto('/nested-drawers?snaps');
+  await openDrawer(page);
+  await page.getByTestId('nested-trigger').click();
+  const child = page.getByTestId('nested-content');
+  await waitForRest(child);
+  await waitForRest(page.getByTestId('content'));
+  const samples = await child.evaluateHandle((node) => {
+    const parent = document.querySelector('[data-testid="content"]')!;
+    const differences: number[] = [];
+    const sample = () => {
+      const rect = node.getBoundingClientRect();
+      if (!rect.height || rect.top >= innerHeight) return;
+      const stack = Number(getComputedStyle(parent).getPropertyValue('--drawer-stack'));
+      const progress = Number(getComputedStyle(node).getPropertyValue('--drawer-progress'));
+      differences.push(Math.abs(stack - progress));
+      requestAnimationFrame(sample);
+    };
+    window.addEventListener('touchend', () => requestAnimationFrame(sample), { capture: true, once: true });
+    return differences;
+  });
+  await swipe(page, child, {
+    dy: page.viewportSize()!.height * 0.33,
+    duration: 110,
+    pointer: 'touch',
+    at: { x: 40, y: 60 },
+  });
+  await expect(child).toBeHidden();
+  const differences = await samples.jsonValue();
+  expect(differences.length).toBeGreaterThan(2);
+  expect(Math.max(...differences)).toBeLessThan(0.06);
+});
+
+test('opening level three never flashes the initial drawer back to one step', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Native scroll timeline');
+  await page.goto('/playground?native&clean#nesting');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#nesting div.rounded-xl').filter({ hasText: 'Three levels' }).last();
+  await card.getByRole('button', { name: 'Open' }).tap();
+  const drawers = page.locator('[data-vaul-drawer][data-open]');
+  await waitForRest(drawers.first());
+  await page.getByRole('button', { name: 'Level 2' }).tap();
+  await waitForRest(drawers.nth(1));
+  const widths = await drawers.first().evaluateHandle((node) => {
+    const values: number[] = [];
+    const sample = () => {
+      values.push(node.getBoundingClientRect().width);
+      if (node.isConnected && values.length < 300) requestAnimationFrame(sample);
+    };
+    sample();
+    return values;
+  });
+  await page.getByRole('button', { name: 'Level 3' }).tap();
+  await waitForRest(drawers.nth(2));
+  await page.waitForTimeout(150);
+  const samples = await widths.jsonValue();
+  expect(samples[0]! - samples.at(-1)!).toBeCloseTo(16, 0);
+  let smallest = Infinity;
+  for (const width of samples) {
+    smallest = Math.min(width, smallest);
+    expect(width - smallest).toBeLessThan(1);
+  }
+  await page.getByRole('button', { name: 'Close', exact: true }).last().tap();
+  await expect(drawers).toHaveCount(2);
+  await expect.poll(async () => Math.abs((await drawers.first().boundingBox())!.width - samples[0]!)).toBeLessThan(1);
+});
+
+test('a nested side drawer reveals the parent edge and brings it back on release', async ({ page }) => {
+  await page.goto('/playground?native&clean#nesting');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#nesting div.rounded-xl').filter({ hasText: 'Nested side drawers' }).last();
+  await card.getByRole('button', { name: 'Open' }).click();
+  const drawers = page.locator('[data-vaul-drawer-direction="right"][data-open]');
+  const parent = drawers.first();
+  const sheets = page
+    .locator('[data-slot="drawer-viewport"] > [data-driver]')
+    .filter({ has: page.locator('[data-vaul-drawer-direction="right"][data-open]') });
+  const native = (await parent.getAttribute('data-driver')) === 'scroll-snap';
+  await waitForRest(native ? sheets.first() : parent);
+  const rest = (await parent.boundingBox())!;
+  const trigger = page.getByRole('button', { name: 'Advanced' });
+  for (let i = 0; i < 2; i++) {
+    await trigger.click();
+    await expect(drawers).toHaveCount(2);
+    const child = drawers.nth(1);
+    await waitForRest(native ? sheets.nth(1) : child);
+    const back = (await parent.boundingBox())!;
+    const front = (await child.boundingBox())!;
+    expect(front.x - back.x).toBeCloseTo(16, 0);
+    expect(back.y - rest.y).toBeCloseTo(8, 0);
+    expect(rest.height - back.height).toBeCloseTo(16, 0);
+    if (native && !i) {
+      const host = sheets.nth(1).locator('..');
+      await host.evaluate((el) => {
+        el.dispatchEvent(new Event('touchstart'));
+        el.style.scrollSnapType = 'none';
+        el.scrollTop -= el.firstElementChild!.clientHeight / 2;
+      });
+      await expect.poll(async () => rest.x - (await parent.boundingBox())!.x).toBeCloseTo(8, 0);
+      await host.evaluate((el) => {
+        el.dispatchEvent(new Event('touchmove'));
+        el.dispatchEvent(new Event('touchend'));
+        el.scrollTop = 0;
+        el.dispatchEvent(new Event('scroll'));
+        el.dispatchEvent(new Event('scrollend'));
+      });
+    } else await page.keyboard.press('Escape');
+    await expect(drawers).toHaveCount(1);
+    await expect.poll(async () => (await parent.boundingBox())!.x).toBeCloseTo(rest.x, 0);
+    await expect.poll(async () => (await parent.boundingBox())!.height).toBeCloseTo(rest.height, 0);
+  }
 });

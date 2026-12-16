@@ -53,7 +53,7 @@ function onStart(event: Event) {
   // `pointerdown` and `touchstart` both start a touch press; the second one finds it prepared.
   if (undo.length > 0) return;
 
-  const optedOut = closestInPath(event, '[data-vaul-no-drag]');
+  const optedOut = closestInPath(event, '[data-vaul-no-drag]:not([data-vaul-no-drag="false"])');
   if (optedOut && content.contains(optedOut) && !optedOut.hasAttribute(NO_DRAG)) {
     optedOut.setAttribute(NO_DRAG, '');
     undo.push(() => optedOut.removeAttribute(NO_DRAG));

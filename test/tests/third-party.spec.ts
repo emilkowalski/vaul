@@ -9,6 +9,15 @@ test.describe('Third-party layers inside a drawer', () => {
     await openDrawer(page);
   });
 
+  test('a sibling popover opened by Close survives drawer dismissal', async ({ page }) => {
+    await page.getByRole('button', { name: 'Continue in popover' }).click();
+    await expect(page.getByTestId('content')).toBeHidden();
+    const next = page.getByRole('dialog', { name: 'Next step' });
+    await expect(next).toBeVisible();
+    await next.getByRole('button', { name: 'Finish' }).click();
+    await expect(next).toBeHidden();
+  });
+
   test('a Radix Select opens above the drawer and picks an option', async ({ page }) => {
     await page.getByTestId('select-trigger').click();
     await expect(page.getByTestId('option-cherry')).toBeVisible();

@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { DrawerOutlet } from '@ui-sdk/react/drawer';
-import { BORDER_RADIUS, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
+import { BORDER_RADIUS, NESTED_DISPLACEMENT, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
+import { isIOS } from './keyboard';
 import { retainSpringKeyframes } from './spring-keyframes';
 import type { DrawerDirection } from './types';
-import { useIsomorphicLayoutEffect, useWindowWidth } from './utils';
+import { useIsomorphicLayoutEffect, useWindowDimension } from './utils';
 
 /** Inline styles the outlet and Vaul write on the wrapper, removed once the drawer has closed. */
 const WRAPPER_PROPERTIES = [
@@ -13,6 +14,7 @@ const WRAPPER_PROPERTIES = [
   '--drawer-progress',
   '--drawer-dim',
   '--drawer-expand',
+  '--vaul-page-expand',
 ];
 
 type BackgroundProps = {
@@ -27,22 +29,32 @@ type BackgroundProps = {
 /**
  * Scales the app's `[data-vaul-drawer-wrapper]` back as the drawer rises, the way iOS steps the
  * page behind a sheet back. It's a UI SDK outlet attached to an element Vaul doesn't render, so it
- * follows every frame of the drawer, including drags and the scroll-snap driver, on the compositor.
+ * follows every frame of the drawer, including drags and the scroll-snap driver.
  */
 export function ScaledBackground({ direction, present, setBackgroundColorOnScale, noBodyStyles }: BackgroundProps) {
-  const width = useWindowWidth();
+  const width = useWindowDimension('width');
   const vertical = direction === 'top' || direction === 'bottom';
   const scale = width ? (width - WINDOW_TOP_OFFSET) / width : 1;
 
   // The wrapper's transform partway through: 0 at rest, 1 with the drawer open.
   const transformAt = React.useCallback(
-    (amount: number) => {
+    (amount: number | string) => {
       const shift = `calc((env(safe-area-inset-top, 0px) + 14px) * ${amount})`;
-      return `scale(${1 + (scale - 1) * amount}) translate3d(${vertical ? `0px, ${shift}` : `${shift}, 0px`}, 0px)`;
+      const zoom = typeof amount === 'number' ? 1 + (scale - 1) * amount : `calc(1 - ${1 - scale} * ${amount})`;
+      return `scale(${zoom}) translate3d(${vertical ? `0px, ${shift}` : `${shift}, 0px`}, 0px)`;
     },
     [vertical, scale],
   );
-  const keyframes = React.useMemo(() => ({ transform: [transformAt(0), transformAt(1)] }), [transformAt]);
+  // Reusing a wrapper with accelerated transforms from different scroll
+  // timelines crashes iOS WebKit. Give the root its own expansion value
+  // because nested outlets also write --drawer-expand onto the same page.
+  const nativeScale = usesScrollVariables();
+  const keyframes = React.useMemo(
+    () => ({
+      [nativeScale ? '--vaul-page-expand' : 'transform']: nativeScale ? [0, 1] : [transformAt(0), transformAt(1)],
+    }),
+    [nativeScale, transformAt],
+  );
 
   return (
     <DrawerOutlet
@@ -53,6 +65,7 @@ export function ScaledBackground({ direction, present, setBackgroundColorOnScale
           direction={direction}
           present={present}
           transformAt={transformAt}
+          nativeScale={nativeScale}
           blackBody={setBackgroundColorOnScale && !noBodyStyles}
         />
       )}
@@ -64,8 +77,9 @@ type BridgeProps = {
   outletRef: React.Ref<HTMLElement> | undefined;
   direction: DrawerDirection;
   present: boolean;
-  transformAt: (amount: number) => string;
+  transformAt: (amount: number | string) => string;
   blackBody: boolean;
+  nativeScale: boolean;
 };
 
 /** Saves an element's inline values for some properties, priorities included, to put back later. */
@@ -80,6 +94,22 @@ function snapshotStyles(el: HTMLElement, properties: string[]) {
       if (value) el.style.setProperty(property, value, priority);
       else el.style.removeProperty(property);
     });
+}
+
+// A route change can unmount the root before its children. Always unwind
+// the shared wrapper in reverse order, even when React cleans up root first.
+const wrapperLayers = new WeakMap<HTMLElement, { restore: () => void; removed: boolean }[]>();
+
+function saveLayer(wrapper: HTMLElement, properties: string[]) {
+  const layers = wrapperLayers.get(wrapper) ?? [];
+  const layer = { restore: snapshotStyles(wrapper, properties), removed: false };
+  layers.push(layer);
+  wrapperLayers.set(wrapper, layers);
+  return () => {
+    layer.removed = true;
+    while (layers[layers.length - 1]?.removed) layers.pop()!.restore();
+    if (!layers.length) wrapperLayers.delete(wrapper);
+  };
 }
 
 /**
@@ -102,7 +132,7 @@ function frameToScreen(wrapper: HTMLElement, direction: DrawerDirection) {
   const top = Math.max(0, -rect.top);
   const bottom = Math.max(0, rect.bottom - innerHeight - below);
   wrapper.style.transformOrigin = `${x}px ${y}px`;
-  wrapper.style.clipPath = `inset(${top}px 0px ${bottom}px round calc(var(--drawer-progress, 0) * ${BORDER_RADIUS}px))`;
+  wrapper.style.clipPath = `inset(${top}px 0px ${bottom}px round calc(var(--vaul-background-progress, var(--drawer-progress, 0)) * var(--vaul-background-radius, ${BORDER_RADIUS}px)))`;
 }
 
 function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
@@ -125,7 +155,7 @@ function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
  * drawer has fully closed, the wrapper's own inline styles are put back exactly as they were, so
  * it doesn't keep a transform that would trap `position: fixed` children.
  */
-function WrapperBridge({ outletRef, direction, present, transformAt, blackBody }: BridgeProps) {
+function WrapperBridge({ outletRef, direction, present, transformAt, blackBody, nativeScale }: BridgeProps) {
   // Read when attaching, so a new ref identity on a re-render doesn't reattach mid-animation.
   const latestRef = React.useRef(outletRef);
   latestRef.current = outletRef;
@@ -139,7 +169,7 @@ function WrapperBridge({ outletRef, direction, present, transformAt, blackBody }
     const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
     if (!wrapper) return;
 
-    const restoreWrapper = snapshotStyles(wrapper, WRAPPER_PROPERTIES);
+    const restoreWrapper = saveLayer(wrapper, WRAPPER_PROPERTIES);
     frameToScreen(wrapper, direction);
     const releaseSprings = retainSpringKeyframes(
       wrapper,
@@ -148,16 +178,81 @@ function WrapperBridge({ outletRef, direction, present, transformAt, blackBody }
     );
     const detach = attach(outletRef, wrapper);
 
-    const restoreBody = blackBody ? snapshotStyles(document.body, ['background']) : undefined;
-    if (blackBody) document.body.style.background = 'black';
-
     return () => {
       detach();
       releaseSprings();
       restoreWrapper();
-      restoreBody?.();
     };
-  }, [present, direction, blackBody]);
+  }, [present, direction, nativeScale]);
 
+  useIsomorphicLayoutEffect(() => {
+    if (!present || !blackBody || !document.querySelector(WRAPPER_SELECTOR)) return;
+    const restore = snapshotStyles(document.body, ['background']);
+    document.body.style.background = 'var(--vaul-background-color, black)';
+    return restore;
+  }, [present, blackBody]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!nativeScale || !present) return;
+    const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
+    if (wrapper) wrapper.style.transform = transformAt('var(--vaul-page-expand)');
+  }, [present, direction, nativeScale, transformAt]);
+
+  return null;
+}
+
+function usesScrollVariables() {
+  return typeof window !== 'undefined' && isIOS();
+}
+
+// Let the root keep its transform, scroll origin and body styles. A child
+// drives only the additional scale, using the same timeline as its sheet.
+export function NestedBackground({ depth, present }: { depth: number; present: boolean }) {
+  const width = useWindowDimension('width');
+  const step = width > WINDOW_TOP_OFFSET ? NESTED_DISPLACEMENT / (width - WINDOW_TOP_OFFSET) : 0;
+  const nativeScale = usesScrollVariables();
+  const keyframes = React.useMemo(() => {
+    const scaleAt = (level: number) => String(Math.max(0, 1 - level * step));
+    return { [nativeScale ? '--vaul-page-scale' : 'scale']: [scaleAt(depth - 2), scaleAt(depth - 1)] };
+  }, [depth, step, nativeScale]);
+  return (
+    <DrawerOutlet
+      keyframes={keyframes}
+      render={(props: object) => (
+        <NestedBridge
+          nativeScale={nativeScale}
+          outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref}
+          present={present}
+        />
+      )}
+    />
+  );
+}
+
+function NestedBridge({ outletRef, present, nativeScale }: Pick<BridgeProps, 'outletRef' | 'present' | 'nativeScale'>) {
+  const latest = React.useRef(outletRef);
+  latest.current = outletRef;
+  useIsomorphicLayoutEffect(() => {
+    if (!present || !latest.current) return;
+    const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
+    if (!wrapper) return;
+    // The outlet also writes its own progress variables. Keep the page
+    // rounded and restore the parent's exact state when this level leaves.
+    const restore = saveLayer(wrapper, [
+      'scale',
+      '--vaul-page-scale',
+      '--vaul-background-progress',
+      '--drawer-progress',
+      '--drawer-dim',
+      '--drawer-expand',
+    ]);
+    if (nativeScale) wrapper.style.scale = 'var(--vaul-page-scale)';
+    wrapper.style.setProperty('--vaul-background-progress', '1');
+    const detach = attach(latest.current, wrapper);
+    return () => {
+      detach();
+      restore();
+    };
+  }, [present, nativeScale]);
   return null;
 }
