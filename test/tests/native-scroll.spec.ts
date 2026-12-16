@@ -293,7 +293,7 @@ test.describe('Native scrolling', () => {
   });
 
   test.describe('drawers that need JavaScript keep it', () => {
-    for (const path of ['/with-snap-points', '/with-modal-false']) {
+    for (const path of ['/with-modal-false']) {
       test(path, async ({ page }) => {
         await page.goto(`${path}?native`);
         await openDrawer(page);
@@ -532,3 +532,69 @@ for (const edge of ['bottom', 'top', 'left', 'right'] as const) {
     await expect(trigger).toBeFocused();
   });
 }
+
+test.describe('Snap points scroll natively', () => {
+  // The page's 355px stop doesn't fit under the full-height one on a landscape phone.
+  test.skip(({ viewport }) => (viewport?.height ?? 0) < 500, 'Snap points need a taller viewport');
+
+  const index = (page: Page) => page.getByTestId('active-snap-index');
+  const dragFrom = async (page: Page, dy: number, client: CDPSession) => {
+    const box = (await page.getByTestId('content').boundingBox())!;
+    await touchSwipe(page, { x: 40, y: box.y + 60 }, dy, { ms: 400, client });
+    await waitForRest(page.getByTestId('content'));
+  };
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/with-snap-points?native');
+    await page.getByTestId('trigger').click();
+    await waitForRest(page.getByTestId('content'));
+  });
+
+  test('a bottom drawer with snap points moves by native scrolling', async ({ page }) => {
+    await expect(page.getByTestId('content')).toHaveAttribute('data-driver', 'scroll-snap');
+    await expect(index(page)).toHaveText('0');
+  });
+
+  test('below the last stop, taps around the drawer reach the page', async ({ page }) => {
+    const target = await page.evaluate(() => {
+      const el = document.elementFromPoint(innerWidth / 2, 60);
+      return el?.closest('[data-slot="drawer-viewport"]') ? 'viewport' : el?.tagName;
+    });
+    expect(target).toBe('DIV');
+    await page.touchscreen.tap(20, 60);
+    await expect(page.getByTestId('content')).toBeVisible();
+    await expect(page.locator('[inert]')).toHaveCount(0);
+  });
+
+  test('slow drags step through the stops and close from the first', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
+    const client = await page.context().newCDPSession(page);
+    await dragFrom(page, -180, client);
+    await expect(index(page)).toHaveText('1');
+    // The scroll-linked dimming starts at this stop, not a little below it.
+    const overlay = page.locator('[data-vaul-overlay]');
+    expect(await overlay.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeLessThan(0.002);
+    await dragFrom(page, -300, client);
+    await expect(index(page)).toHaveText('2');
+    // Dimmed at the last stop, the page is blocked again and a tap on it closes the drawer.
+    await expect(page.locator('[data-vaul-overlay]')).toHaveAttribute('data-vaul-snap-points-overlay', 'true');
+    await dragFrom(page, 250, client);
+    await expect(index(page)).toHaveText('1');
+    await dragFrom(page, 180, client);
+    await expect(index(page)).toHaveText('0');
+    const box = (await page.getByTestId('content').boundingBox())!;
+    await touchSwipe(page, { x: 40, y: box.y + 60 }, 150, { ms: 400, client });
+    await expect(page.getByTestId('content')).toBeHidden();
+  });
+
+  test('at the last stop, a tap on the dimmed page closes it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
+    const client = await page.context().newCDPSession(page);
+    const box = (await page.getByTestId('content').boundingBox())!;
+    await touchSwipe(page, { x: 40, y: box.y + 60 }, -320, { ms: 60, client });
+    await waitForRest(page.getByTestId('content'));
+    await expect(index(page)).toHaveText('2');
+    await page.touchscreen.tap(20, 10);
+    await expect(page.getByTestId('content')).toBeHidden();
+  });
+});

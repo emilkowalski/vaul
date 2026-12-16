@@ -43,6 +43,14 @@
 [data-slot='drawer-viewport']:has([data-driver='scroll-snap']):not(:has([data-vaul-non-dismissible])) {
   overscroll-behavior-y: none !important;
 }
+/* While the page is usable below a snap point, taps around the drawer reach it. The drawer
+   still takes touches, and a drag on it scrolls the viewport behind it as before. */
+[data-slot='drawer-viewport']:has(> [data-driver='scroll-snap'][data-interactive]) {
+  pointer-events: none !important;
+}
+[data-driver='scroll-snap'][data-interactive] {
+  pointer-events: auto;
+}
 /* The keyboard is followed in `keyboard.ts`, without resizing the drawer. */
 [data-slot='drawer-viewport']:has(> [data-vaul-drawer], > [data-vaul-axis]) {
   --keyboard-inset: 0px !important;

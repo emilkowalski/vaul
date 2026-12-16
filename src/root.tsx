@@ -166,10 +166,11 @@ export function Root(props: DialogProps) {
   // Explicit auto or scroll-snap opts into passive touch tracking instead.
   // The scroll driver only reports refused swipes through negative
   // scrollTop, which browsers can clamp to zero at the first stop.
+  // Native momentum can carry past a stop, so sequential snapping stays on the pointer.
   const needsPointer =
     !dismissible ||
     modal !== true ||
-    !!snapPoints?.length ||
+    snapToSequentialPoint ||
     !!resolvedContainer ||
     !!physics ||
     !!onDrag ||
@@ -193,6 +194,12 @@ export function Root(props: DialogProps) {
     !resolvedContainer &&
     typeof window !== 'undefined' &&
     (isIOS() || /iP(hone|ad|od)/.test(window.navigator.userAgent));
+  // UI SDK keeps snap points on the pointer driver when the page is usable below a stop
+  // (`modalAbove`), since its scroller covers the page. Vaul lets taps through to the page
+  // around the drawer there (style.css), so bottom snap points get native scrolling too: on
+  // iOS, JavaScript-driven drags are held to 60 Hz while scrolling runs at the screen's rate.
+  const nativeSnaps =
+    scrollSnap && !!snapPoints?.length && direction === 'bottom' && rest.expandOnScroll !== false;
   // So they're there by the time a drawer opens.
   React.useEffect(() => {
     foreignLayers.preload();
@@ -239,7 +246,7 @@ export function Root(props: DialogProps) {
           | undefined
       }
       // `handleOnly` and `data-vaul-no-drag` need the pointer driver, which honors no-drag areas.
-      driver={nativeEdge ? 'scroll-snap' : resolvedDriver}
+      driver={nativeEdge || nativeSnaps ? 'scroll-snap' : resolvedDriver}
       physics={resolvedPhysics}
       container={resolvedContainer}
     >

@@ -539,7 +539,7 @@ function SnapPoints() {
           'Opens at 148px, with the page undimmed and still usable',
           'Drag up slowly: settles on 355px, then full height',
           'A hard flick up from the bottom one skips straight to full',
-          'From full height, flick down to close or drag slowly to a lower stop',
+          'From full height, a flick down settles on the stop below on a phone (native scrolling) and closes with a mouse',
           'Only the full height dims the page',
           'Drag down from 148px closes',
         ]}
