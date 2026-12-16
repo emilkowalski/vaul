@@ -6,7 +6,15 @@
 export function lazy<Module>(load: () => Promise<Module>) {
   let loaded: Module | undefined;
   let loading: Promise<Module> | undefined;
-  const get = () => (loading ??= load().then((module) => (loaded = module)));
+  // A failed load, like a chunk gone after a deploy, is tried again the next time it's needed.
+  const get = () =>
+    (loading ??= load().then(
+      (module) => (loaded = module),
+      (error) => {
+        loading = undefined;
+        throw error;
+      },
+    ));
 
   return {
     /** Loads it once the browser is idle. */

@@ -100,6 +100,7 @@ export function Content({
   const contentRef = React.useRef<HTMLDivElement>(null);
   // With a sideways drawer, UI SDK's sheet is the element around the content that turns it.
   const axisRef = React.useRef<HTMLDivElement>(null);
+  // Stack animations and native scroll timelines belong to the SDK sheet.
   const ancestry = React.useMemo(() => [sideways ? axisRef : contentRef, ...parents], [sideways, parents]);
   const { element, children: content } = asChildProps(asChild, children as React.ReactNode);
 

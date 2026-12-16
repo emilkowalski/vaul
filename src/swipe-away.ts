@@ -4,7 +4,8 @@ import { asContentEvent, type DragCallbacks } from './drag-callbacks';
 
 /**
  * What only UI SDK's scroll-snap driver needs, the one that moves a drawer by native scrolling on
- * touch screens. It's loaded on its own (see `lazy.ts`), so pages used with a mouse never load it.
+ * touch screens. It's loaded on its own (see `lazy.ts`), so a page used with a mouse doesn't load
+ * it unless one of its drawers asks for `driver="scroll-snap"`.
  */
 
 /** How far below the screen UI SDK's scroll-snap driver parks a closed drawer, in px. */
