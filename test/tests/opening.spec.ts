@@ -15,7 +15,7 @@ async function recordSprings(page: Page) {
       if (
         on &&
         property &&
-        /translate|transform|opacity/.test(property) &&
+        /translate|transform|opacity|--vaul-page-expand/.test(property) &&
         typeof options === 'object' &&
         !('timeline' in options) &&
         options.easing
@@ -42,7 +42,7 @@ for (const query of ['', '?native']) {
           }
         ).springs,
     );
-    for (const on of ['data-vaul-drawer', 'data-vaul-overlay']) {
+    for (const on of ['data-vaul-drawer', 'data-vaul-overlay', 'data-vaul-drawer-wrapper']) {
       const own = springs.filter((spring) => spring.on === on);
       expect(own.length, on).toBeGreaterThan(0);
       for (const spring of own) {
@@ -51,7 +51,8 @@ for (const query of ['', '?native']) {
       }
     }
     // The page behind follows a number rather than animating its transform. See background.tsx.
-    expect(springs.filter((spring) => spring.on === 'data-vaul-drawer-wrapper')).toEqual([]);
+    const wrapper = springs.filter((spring) => spring.on === 'data-vaul-drawer-wrapper');
+    expect(wrapper.map((spring) => spring.property)).toEqual(wrapper.map(() => '--vaul-page-expand'));
     // It rises from the edge of the screen, with no travel out of sight first.
     const height = await page.getByTestId('content').evaluate((el) => (el as HTMLElement).offsetHeight);
     const drawer = springs.find((spring) => spring.on === 'data-vaul-drawer')!;

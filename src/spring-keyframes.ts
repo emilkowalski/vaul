@@ -18,7 +18,11 @@ export function expectExit(el: HTMLElement) {
 }
 
 /** Rewrites the springs on an element until the returned function is called. */
-export function retainSpringKeyframes(el: HTMLElement, property: 'translate' | 'opacity', mix: Mix) {
+export function retainSpringKeyframes(
+  el: HTMLElement,
+  property: 'translate' | 'opacity' | '--vaul-page-expand',
+  mix: Mix,
+) {
   if (typeof el.animate !== 'function' || Object.prototype.hasOwnProperty.call(el, 'animate')) return () => {};
   const animate = el.animate;
   el.animate = function (this: HTMLElement, keyframes, options) {
@@ -84,7 +88,7 @@ function startNow(stops: number[]) {
 
 const round = (value: number) => Math.round(value * 1e4) / 1e4;
 
-export const mixOpacity: Mix = (from, to) => (amount) => String(round(+from + (+to - +from) * amount));
+export const mixNumber: Mix = (from, to) => (amount) => String(round(+from + (+to - +from) * amount));
 
 const parseTranslate = (value: string) => {
   const match = /^(-?[\d.]+)(?:px)?(?: (-?[\d.]+)(?:px)?)?$/.exec(value);

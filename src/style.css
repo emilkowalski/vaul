@@ -280,7 +280,8 @@
 }
 
 /* How far the page behind is stepped back, for the root drawer and for nested ones. Outlets
-   animate these numbers and the page's transform is written in terms of them; see background.tsx. */
+   animate these numbers and the page's transform is written in terms of them; see background.tsx.
+   They're separate because WebKit can't safely share a page layer between native scroll timelines. */
 @property --vaul-page-expand {
   syntax: '<number>';
   inherits: false;

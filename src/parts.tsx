@@ -10,7 +10,7 @@ import {
 } from '@ui-sdk/react/drawer';
 import { createPortal } from 'react-dom';
 import { PortalContext, useDrawerContext } from './context';
-import { mixOpacity, retainSpringKeyframes } from './spring-keyframes';
+import { mixNumber, retainSpringKeyframes } from './spring-keyframes';
 import type { Container } from './types';
 import {
   asChildProps,
@@ -78,7 +78,7 @@ export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children
 
 /** A ref, so it is in place before UI SDK starts the opening animation. */
 const springOverlay = (el: HTMLElement | null) => {
-  if (el) return retainSpringKeyframes(el, 'opacity', mixOpacity);
+  if (el) return retainSpringKeyframes(el, 'opacity', mixNumber);
 };
 
 export function Overlay({

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DrawerOutlet } from '@ui-sdk/react/drawer';
 import { BORDER_RADIUS, NESTED_DISPLACEMENT, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
+import { mixNumber, retainSpringKeyframes } from './spring-keyframes';
 import type { DrawerDirection } from './types';
 import { useIsomorphicLayoutEffect, useWindowDimension } from './utils';
 
@@ -161,10 +162,13 @@ function WrapperBridge({ outletRef, direction, present, transform, blackBody }: 
 
     const restoreWrapper = saveLayer(wrapper, WRAPPER_PROPERTIES);
     frameToScreen(wrapper, direction);
+    // Written out as keyframes like the drawer's and the overlay's, so it starts along with them.
+    const releaseSprings = retainSpringKeyframes(wrapper, '--vaul-page-expand', mixNumber);
     const detach = attach(outletRef, wrapper);
 
     return () => {
       detach();
+      releaseSprings();
       restoreWrapper();
     };
   }, [present, direction]);
@@ -176,19 +180,21 @@ function WrapperBridge({ outletRef, direction, present, transform, blackBody }: 
     return restore;
   }, [present, blackBody]);
 
-  // After the wrapper's own styles are saved above. Written again when the window resizes.
+  // After the wrapper's own styles are saved above, which a change of direction puts back. Written
+  // again when the window resizes.
   useIsomorphicLayoutEffect(() => {
     if (!present) return;
     const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
     if (wrapper) wrapper.style.transform = transform;
-  }, [present, transform]);
+  }, [present, direction, transform]);
 
   return null;
 }
 
 /**
  * A nested drawer steps the page back further. The root keeps its transform, origin and body
- * styles; this drives only the extra scale, through a variable for the same reasons as the root's.
+ * styles; this drives only the extra scale, using the same timeline as its sheet, through a
+ * variable of its own for the same reasons as the root's.
  */
 export function NestedBackground({ depth, present }: { depth: number; present: boolean }) {
   const width = useWindowDimension('width');
