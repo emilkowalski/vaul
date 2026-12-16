@@ -35,13 +35,19 @@ try {
 
   writeFileSync(
     join(dir, 'app.tsx'),
-    "import { Drawer, type DialogProps } from 'vaul';\n" +
+    "import * as React from 'react';\n" +
+      "import { Drawer, type DialogProps } from 'vaul';\n" +
       "import 'vaul/style.css';\n" +
       'export const props: DialogProps = { direction: "bottom", snapPoints: [0.5, 1] };\n' +
+      // Wrappers in the style of shadcn/ui's drawer.tsx, before and since React 19.
+      'export const Overlay = React.forwardRef<React.ElementRef<typeof Drawer.Overlay>, React.ComponentPropsWithoutRef<typeof Drawer.Overlay>>(\n' +
+      '  (props, ref) => <Drawer.Overlay ref={ref} {...props} />,\n' +
+      ');\n' +
+      'export const Content = (props: React.ComponentProps<typeof Drawer.Content>) => <Drawer.Content data-slot="drawer-content" {...props} />;\n' +
       'export const App = () => (\n' +
       '  <Drawer.Root {...props} onDrag={(event) => event.currentTarget.dataset}>\n' +
       '    <Drawer.Trigger>Open</Drawer.Trigger>\n' +
-      '    <Drawer.Portal><Drawer.Overlay /><Drawer.Content><Drawer.Title>Hi</Drawer.Title></Drawer.Content></Drawer.Portal>\n' +
+      '    <Drawer.Portal><Overlay /><Content><Drawer.Title>Hi</Drawer.Title></Content></Drawer.Portal>\n' +
       '  </Drawer.Root>\n' +
       ');\n',
   );

@@ -28,17 +28,14 @@ export type TriggerProps = Omit<React.ComponentPropsWithoutRef<'button'>, 'child
   PrimitiveTriggerOptions &
   AsChild & { children?: React.ReactNode };
 
-export const Trigger = React.forwardRef<HTMLButtonElement, TriggerProps>(function Trigger(
-  { asChild, children, ...props },
-  ref,
-) {
+export function Trigger({ asChild, children, ...props }: TriggerProps & { ref?: React.Ref<HTMLButtonElement> }) {
   const { element, children: content } = asChildProps(asChild, children);
   return (
-    <DrawerTrigger {...props} ref={ref} render={renderWith('button', element, stateAttribute, slotOf(props))}>
+    <DrawerTrigger {...props} render={renderWith('button', element, stateAttribute, slotOf(props))}>
       {content}
     </DrawerTrigger>
   );
-});
+}
 
 export type PortalProps = {
   children?: React.ReactNode;
@@ -84,10 +81,13 @@ const springOverlay = (el: HTMLElement | null) => {
   if (el) return retainSpringKeyframes(el, 'opacity', mixOpacity);
 };
 
-export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function Overlay(
-  { asChild, children, forceMount: _forceMount, ...props },
+export function Overlay({
+  asChild,
+  children,
+  forceMount: _forceMount,
   ref,
-) {
+  ...props
+}: OverlayProps & { ref?: React.Ref<HTMLDivElement> }) {
   const { snapPoints, modal, open, overlayRef, overlayDimmed } = useDrawerContext('Overlay');
   const composedRef = React.useMemo(() => composeRefs(ref, overlayRef, springOverlay), [ref, overlayRef]);
   const { element, children: content } = asChildProps(asChild, children);
@@ -107,7 +107,7 @@ export const Overlay = React.forwardRef<HTMLDivElement, OverlayProps>(function O
       {content}
     </DrawerBackdrop>
   );
-});
+}
 
 export type HandleProps = React.ComponentPropsWithoutRef<'div'> & {
   /** When `true`, pressing the handle doesn't move the drawer to its next snap point. */
@@ -118,10 +118,13 @@ export type HandleProps = React.ComponentPropsWithoutRef<'div'> & {
  * The grabber. With more than one snap point it's a button: a press moves to the next snap point
  * and arrow keys, Home and End step between them. Otherwise it's a decorative bar.
  */
-export const Handle = React.forwardRef<HTMLDivElement, HandleProps>(function Handle(
-  { preventCycle = false, children, onClick, ...props },
+export function Handle({
+  preventCycle = false,
+  children,
+  onClick,
   ref,
-) {
+  ...props
+}: HandleProps & { ref?: React.Ref<HTMLDivElement> }) {
   const { snapPoints, open } = useDrawerContext('Handle');
   const hitArea = (
     <span data-vaul-handle-hitarea="" aria-hidden="true">
@@ -160,7 +163,7 @@ export const Handle = React.forwardRef<HTMLDivElement, HandleProps>(function Han
       {hitArea}
     </DrawerHandle>
   );
-});
+}
 
 type PartComponent = React.ComponentType<any>;
 
@@ -170,22 +173,21 @@ function withAsChild<Props extends object, Element extends HTMLElement>(
   tag: string,
   displayName: string,
 ) {
-  const Component = React.forwardRef<Element, Props & AsChild & { children?: React.ReactNode }>(function Part_(
-    props,
-    ref,
-  ) {
-    const { asChild, children, ...rest } = props;
+  function Component({
+    asChild,
+    children,
+    ...rest
+  }: Props & AsChild & { children?: React.ReactNode; ref?: React.Ref<Element> }) {
     const { element, children: content } = asChildProps(asChild, children);
     return (
       <Part
         {...rest}
-        ref={ref}
         render={element || slotOf(rest) !== undefined ? renderWith(tag, element, undefined, slotOf(rest)) : undefined}
       >
         {content}
       </Part>
     );
-  });
+  }
   Component.displayName = displayName;
   return Component;
 }
@@ -203,9 +205,9 @@ export type DescriptionProps = React.ComponentPropsWithoutRef<'p'> & AsChild;
 
 const CloseBase = withAsChild<CloseProps, HTMLButtonElement>(DrawerClose, 'button', 'Drawer.Close');
 
-export const Close = React.forwardRef<HTMLButtonElement, CloseProps>(function Close({ value, ...props }, ref) {
-  return <CloseBase {...props} value={value === undefined ? undefined : String(value)} ref={ref} />;
-});
+export function Close({ value, ...props }: CloseProps & { ref?: React.Ref<HTMLButtonElement> }) {
+  return <CloseBase {...props} value={value === undefined ? undefined : String(value)} />;
+}
 Close.displayName = 'Drawer.Close';
 export const Title = withAsChild<TitleProps, HTMLHeadingElement>(DrawerTitle, 'h2', 'Drawer.Title');
 export const Description = withAsChild<DescriptionProps, HTMLParagraphElement>(

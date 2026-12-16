@@ -66,25 +66,23 @@ const springContent = (el: HTMLElement | null) => {
  * drawers. What the open drawer needs is in `ContentElement`, which UI SDK renders only while the
  * drawer is on screen (or kept mounted).
  */
-export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function Content(
-  {
-    asChild,
-    children,
-    style,
-    forceMount,
-    keepMounted,
-    initialFocus,
-    finalFocus,
-    onOpenAutoFocus,
-    onCloseAutoFocus,
-    onEscapeKeyDown,
-    onPointerDownOutside,
-    onFocusOutside,
-    onInteractOutside,
-    ...props
-  },
+export function Content({
+  asChild,
+  children,
+  style,
+  forceMount,
+  keepMounted,
+  initialFocus,
+  finalFocus,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
+  onEscapeKeyDown,
+  onPointerDownOutside,
+  onFocusOutside,
+  onInteractOutside,
   ref,
-) {
+  ...props
+}: ContentProps & { ref?: React.Ref<HTMLDivElement> }) {
   const {
     direction,
     snapPoints,
@@ -153,7 +151,7 @@ export const Content = React.forwardRef<HTMLDivElement, ContentProps>(function C
       <ParentsContext.Provider value={ancestry}>{content}</ParentsContext.Provider>
     </DrawerContent>
   );
-});
+}
 
 type ElementProps = React.HTMLAttributes<HTMLDivElement> & { ref?: React.Ref<HTMLDivElement> };
 
@@ -162,7 +160,7 @@ type ContentElementProps = {
   part: ElementProps;
   state: DrawerContentState;
   render: (props: ElementProps, state: DrawerContentState) => React.ReactElement;
-  forwardedRef: React.ForwardedRef<HTMLDivElement>;
+  forwardedRef: React.Ref<HTMLDivElement> | undefined;
   contentRef: React.RefObject<HTMLDivElement | null>;
   axisRef: React.RefObject<HTMLDivElement | null>;
   trackContent: (el: HTMLElement | null) => void;
