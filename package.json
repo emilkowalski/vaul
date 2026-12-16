@@ -20,7 +20,7 @@
     "build": "pnpm type-check && bunchee && pnpm copy-assets",
     "copy-assets": "cp -r ./src/style.css ./style.css",
     "dev": "bunchee --watch",
-    "dev:test": "turbo run dev --filter=test...",
+    "dev:test": "pnpm -r --include-workspace-root --parallel dev",
     "format": "prettier --write .",
     "test": "pnpm test:unit && playwright test",
     "test:unit": "vitest run",
@@ -57,7 +57,6 @@
     "prettier": "^2.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "turbo": "1.6",
     "typescript": "5.9.3",
     "vitest": "3.2.4"
   },
