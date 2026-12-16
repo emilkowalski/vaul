@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { viewportOf } from './dom';
 import { asContentEvent, type DragCallbacks } from './drag-callbacks';
+import { scrollRangeEnds } from './spring-keyframes';
 
 /**
  * What only UI SDK's scroll-snap driver needs, the one that moves a drawer by native scrolling on
@@ -175,10 +176,13 @@ export function endAtOpen(content: HTMLElement) {
   const fill = () =>
     content.style.setProperty('--vaul-overscroll-fill', view.getComputedStyle(content).backgroundColor);
   // What follows the drawer, like the overlay and the scaled background, maps the scroll range as
-  // UI SDK set it up, to its old end, so the range they map is put back there.
+  // UI SDK set it up, to its old end, so the range they map is put back there. Relative to the
+  // range, so it holds as that changes, with the keyboard say. Vaul's parts take it as UI SDK makes
+  // their animations, which matters at a snap point between the ends: 24px off is 3% dimming where
+  // there should be none. Anything else of UI SDK's takes it before a drag.
+  const end = `calc(100% + ${OVERSCROLL_ROOM}px)`;
+  scrollRangeEnds.set(host, end);
   const retime = () => {
-    // Relative to the range, so it holds as that changes, with the keyboard say.
-    const end = `calc(100% + ${OVERSCROLL_ROOM}px)`;
     for (const animation of host.ownerDocument.getAnimations()) {
       const timeline = animation.timeline as (AnimationTimeline & { source?: Element | null }) | null;
       if (timeline?.source !== host || !('rangeEnd' in animation)) continue;
@@ -203,6 +207,7 @@ export function endAtOpen(content: HTMLElement) {
   host.addEventListener('scrollend', onRest);
   return () => {
     observer.disconnect();
+    scrollRangeEnds.delete(host);
     host.removeEventListener('touchstart', retime, true);
     host.removeEventListener('scroll', onScroll);
     host.removeEventListener('scrollend', onRest);

@@ -9,6 +9,12 @@ import { WRAPPER_SELECTOR } from './constants';
 /** For an animation's two values, the value at each point between them, or `null` to leave it be. */
 type Mix = (from: string, to: string) => ((amount: number) => string) | null;
 
+/**
+ * Where scroll-linked animations on a native viewport end their range, for one whose scroll range
+ * Vaul shortened (`endAtOpen`). UI SDK makes them anew whenever the drawer comes to rest.
+ */
+export const scrollRangeEnds = new WeakMap<Element, string>();
+
 // Button, Escape and outside closes create their spring in the SDK root's
 // layout effect, after the content has already checked for a running exit.
 const closing = new WeakSet<HTMLElement>();
@@ -28,6 +34,9 @@ export function retainSpringKeyframes(
   el.animate = function (this: HTMLElement, keyframes, options) {
     const rewritten = rewrite(keyframes, options, property, mix);
     const animation = rewritten ? animate.call(this, ...rewritten) : animate.call(this, keyframes, options);
+    const source = (options as { timeline?: { source?: Element | null } } | undefined)?.timeline?.source;
+    const rangeEnd = source && scrollRangeEnds.get(source);
+    if (rangeEnd && 'rangeEnd' in animation) (animation as Animation & { rangeEnd: string }).rangeEnd = rangeEnd;
     if (
       property === 'translate' &&
       closing.has(this) &&
@@ -60,15 +69,18 @@ function rewrite(
   mix: Mix,
 ): [PropertyIndexedKeyframes, KeyframeAnimationOptions] | null {
   if (!keyframes || Array.isArray(keyframes) || typeof options !== 'object' || options.pseudoElement) return null;
-  // Scroll-linked ones follow the finger through the browser's own timeline.
-  if ('timeline' in options) return null;
-  const values = (keyframes as Record<string, unknown>)[property];
-  if (Object.keys(keyframes).length !== 1 || !Array.isArray(values) || values.length !== 2) return null;
   const stops = /^linear\((.*)\)$/
     .exec(options.easing ?? '')?.[1]
     ?.split(',')
     .map(Number);
   if (!stops || stops.length < 3 || stops.some(Number.isNaN)) return null;
+  // Scroll-linked ones follow the finger through the browser's own timeline, and keep their keyframes.
+  if ('timeline' in options) {
+    const easing = sharpenCorners(stops);
+    return easing ? [keyframes as PropertyIndexedKeyframes, { ...options, easing }] : null;
+  }
+  const values = (keyframes as Record<string, unknown>)[property];
+  if (Object.keys(keyframes).length !== 1 || !Array.isArray(values) || values.length !== 2) return null;
   startNow(stops);
   const at = mix(String(values[0]), String(values[1]));
   if (!at) return null;
@@ -84,6 +96,34 @@ function startNow(stops: number[]) {
   if (stops[0] !== 0 || first < 2) return;
   const until = Math.min(first * 2, stops.length - 1);
   for (let index = 1; index < until; index++) stops[index] = (stops[until]! * index) / until;
+}
+
+/**
+ * UI SDK samples a scroll-linked curve at 61 even points, and the dimming and the page's scale
+ * have a corner at a snap point: flat below it, rising above. Between two samples, the corner is
+ * cut, so at a snap point where the page should stay undimmed and unscaled it's dimmed by up to 3%
+ * and scaled by about 1%. The segments either side are straight, so the corner is put back where
+ * they meet. Returns `null` when there's no cut corner.
+ */
+export function sharpenCorners(stops: number[]) {
+  const last = stops.length - 1;
+  const bends = (index: number) => Math.abs(stops[index - 1]! - 2 * stops[index]! + stops[index + 1]!) > 1e-3;
+  const points = stops.map((value, index) => [index / last, value] as [number, number]);
+  let changed = false;
+  // A corner exactly on a sample bends at that sample alone; one between samples bends at both.
+  for (let index = last - 2; index >= 2; index--) {
+    if (!bends(index) || !bends(index + 1)) continue;
+    const before = stops[index]! - stops[index - 1]!;
+    const after = stops[index + 2]! - stops[index + 1]!;
+    if (Math.abs(before - after) < 1e-6) continue;
+    // Where the line through samples index-1 and index meets the one through index+1 and index+2.
+    const x = (stops[index + 1]! - after * (index + 1) - stops[index]! + before * index) / (before - after);
+    if (!(x > index && x < index + 1)) continue;
+    points.splice(index + 1, 0, [x / last, stops[index]! + before * (x - index)]);
+    changed = true;
+  }
+  if (!changed) return null;
+  return `linear(${points.map(([x, y]) => `${round(y)} ${round(x * 100)}%`).join(', ')})`;
 }
 
 const round = (value: number) => Math.round(value * 1e4) / 1e4;
