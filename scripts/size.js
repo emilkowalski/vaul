@@ -6,7 +6,7 @@
 import { build, transform } from 'esbuild';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const root = resolve(import.meta.dirname, '..');
@@ -37,51 +37,35 @@ async function oneFile() {
   return sum(result.outputFiles.filter((file) => file.path.endsWith('.js')));
 }
 
-/** With code splitting, what loads before a drawer opens: the entry and what it imports statically. */
+/**
+ * With code splitting: every chunk, and what loads before a drawer opens, which is the entry and
+ * what it imports statically. (esbuild marks the targets of dynamic imports as entry points too.)
+ */
+function splitSizes(result) {
+  const outputs = Object.entries(result.metafile.outputs).map(([path, meta]) => [basename(path), meta]);
+  const meta = new Map(outputs);
+  const contents = new Map(result.outputFiles.map((file) => [basename(file.path), file]));
+  const eager = new Set();
+  const visit = (name) => {
+    if (eager.has(name) || !meta.has(name)) return;
+    eager.add(name);
+    for (const { path, kind } of meta.get(name).imports) if (kind === 'import-statement') visit(basename(path));
+  };
+  visit(outputs.find(([, { entryPoint }]) => entryPoint?.endsWith('entry.js'))[0]);
+  const files = (names) => [...names].filter((name) => name.endsWith('.js')).map((name) => contents.get(name));
+  return { eager: sum(files(eager)), total: sum(files(meta.keys())) };
+}
+
 async function split() {
   const outdir = join(work, 'split');
-  const result = await build({ ...shared, entryPoints: [entry], external: REACT, splitting: true, outdir });
-  const outputs = result.metafile.outputs;
-  const byPath = new Map(result.outputFiles.map((file) => [relative(root, file.path), file]));
-  const key = (path) => relative(root, resolve(root, path));
-  const start = Object.keys(outputs).find((path) => outputs[path].entryPoint);
-  const eager = new Set();
-  const visit = (path) => {
-    if (eager.has(path)) return;
-    eager.add(path);
-    for (const { path: next, kind } of outputs[path].imports) {
-      if (kind === 'import-statement' && outputs[next]) visit(next);
-    }
-  };
-  visit(start);
-  const files = (paths) => [...paths].map((path) => byPath.get(key(path))).filter(Boolean);
-  return {
-    eager: sum(files(eager)),
-    total: sum(files(Object.keys(outputs).filter((path) => path.endsWith('.js')))),
-  };
+  return splitSizes(await build({ ...shared, entryPoints: [entry], external: REACT, splitting: true, outdir }));
 }
 
 /** Vaul's own code and CSS, with UI SDK external. */
 async function own() {
-  const result = await build({
-    ...shared,
-    entryPoints: [entry],
-    external: [...REACT, '@ui-sdk/*'],
-    splitting: true,
-    outdir: join(work, 'own'),
-  });
-  const js = result.outputFiles.filter((file) => file.path.endsWith('.js'));
-  const outputs = result.metafile.outputs;
-  const eager = js.filter((file) => {
-    const meta = outputs[relative(root, file.path)];
-    return (
-      meta?.entryPoint ||
-      !Object.values(outputs).some((o) =>
-        o.imports.some((i) => i.kind === 'dynamic-import' && resolve(root, i.path) === file.path),
-      )
-    );
-  });
-  return { total: sum(js), eager: sum(eager) };
+  const external = [...REACT, '@ui-sdk/*'];
+  const outdir = join(work, 'own');
+  return splitSizes(await build({ ...shared, entryPoints: [entry], external, splitting: true, outdir }));
 }
 
 /** Minified bytes per source file, from `src` rather than `dist`. CSS counts as the text it ships as. */
