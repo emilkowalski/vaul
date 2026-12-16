@@ -279,8 +279,8 @@
   pointer-events: auto;
 }
 
-/* WebKit cannot safely reuse a page layer across different native scroll
-   timelines. Keep the root and nested progress independent. */
+/* How far the page behind is stepped back, for the root drawer and for nested ones. Outlets
+   animate these numbers and the page's transform is written in terms of them; see background.tsx. */
 @property --vaul-page-expand {
   syntax: '<number>';
   inherits: false;

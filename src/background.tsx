@@ -1,8 +1,6 @@
 import * as React from 'react';
 import { DrawerOutlet } from '@ui-sdk/react/drawer';
 import { BORDER_RADIUS, NESTED_DISPLACEMENT, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
-import { isIOS } from './dom';
-import { retainSpringKeyframes } from './spring-keyframes';
 import type { DrawerDirection } from './types';
 import { useIsomorphicLayoutEffect, useWindowDimension } from './utils';
 
@@ -26,46 +24,40 @@ type BackgroundProps = {
   noBodyStyles: boolean;
 };
 
+/** The outlet's own progress values on the page. See `ScaledBackground`. */
+const PAGE_EXPAND = { '--vaul-page-expand': [0, 1] };
+
 /**
  * Scales the app's `[data-vaul-drawer-wrapper]` back as the drawer rises, the way iOS steps the
  * page behind a sheet back. It's a UI SDK outlet attached to an element Vaul doesn't render, so it
  * follows every frame of the drawer, including drags and the scroll-snap driver.
+ *
+ * The outlet animates a number, `--vaul-page-expand`, and the wrapper's transform is written in
+ * terms of it. Given the transform itself, UI SDK follows a drag by seeking a paused animation of
+ * it, and Chrome repaints the whole page for every frame of that: on a long page, most frames of
+ * the drag were dropped (#475). It also keeps iOS WebKit from crashing, which it can do when the
+ * same element gets accelerated transforms from different scroll timelines. The root has a
+ * variable of its own because nested drawers' outlets write `--drawer-expand` onto the same page.
  */
 export function ScaledBackground({ direction, present, setBackgroundColorOnScale, noBodyStyles }: BackgroundProps) {
   const width = useWindowDimension('width');
   const vertical = direction === 'top' || direction === 'bottom';
   const scale = width ? (width - WINDOW_TOP_OFFSET) / width : 1;
-
-  // The wrapper's transform partway through: 0 at rest, 1 with the drawer open.
-  const transformAt = React.useCallback(
-    (amount: number | string) => {
-      const shift = `calc((env(safe-area-inset-top, 0px) + 14px) * ${amount})`;
-      const zoom = typeof amount === 'number' ? 1 + (scale - 1) * amount : `calc(1 - ${1 - scale} * ${amount})`;
-      return `scale(${zoom}) translate3d(${vertical ? `0px, ${shift}` : `${shift}, 0px`}, 0px)`;
-    },
-    [vertical, scale],
-  );
-  // Reusing a wrapper with accelerated transforms from different scroll
-  // timelines crashes iOS WebKit. Give the root its own expansion value
-  // because nested outlets also write --drawer-expand onto the same page.
-  const nativeScale = usesScrollVariables();
-  const keyframes = React.useMemo(
-    () => ({
-      [nativeScale ? '--vaul-page-expand' : 'transform']: nativeScale ? [0, 1] : [transformAt(0), transformAt(1)],
-    }),
-    [nativeScale, transformAt],
-  );
+  const amount = 'var(--vaul-page-expand)';
+  const shift = `calc((env(safe-area-inset-top, 0px) + 14px) * ${amount})`;
+  const transform = `scale(calc(1 - ${1 - scale} * ${amount})) translate3d(${
+    vertical ? `0px, ${shift}` : `${shift}, 0px`
+  }, 0px)`;
 
   return (
     <DrawerOutlet
-      keyframes={keyframes}
+      keyframes={PAGE_EXPAND}
       render={(props: object) => (
         <WrapperBridge
           outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref}
           direction={direction}
           present={present}
-          transformAt={transformAt}
-          nativeScale={nativeScale}
+          transform={transform}
           blackBody={setBackgroundColorOnScale && !noBodyStyles}
         />
       )}
@@ -77,9 +69,9 @@ type BridgeProps = {
   outletRef: React.Ref<HTMLElement> | undefined;
   direction: DrawerDirection;
   present: boolean;
-  transformAt: (amount: number | string) => string;
+  /** The wrapper's transform, in terms of `--vaul-page-expand`. */
+  transform: string;
   blackBody: boolean;
-  nativeScale: boolean;
 };
 
 /** Saves an element's inline values for some properties, priorities included, to put back later. */
@@ -155,12 +147,10 @@ function attach(ref: React.Ref<HTMLElement>, el: HTMLElement) {
  * drawer has fully closed, the wrapper's own inline styles are put back exactly as they were, so
  * it doesn't keep a transform that would trap `position: fixed` children.
  */
-function WrapperBridge({ outletRef, direction, present, transformAt, blackBody, nativeScale }: BridgeProps) {
+function WrapperBridge({ outletRef, direction, present, transform, blackBody }: BridgeProps) {
   // Read when attaching, so a new ref identity on a re-render doesn't reattach mid-animation.
   const latestRef = React.useRef(outletRef);
   latestRef.current = outletRef;
-  const latestTransformAt = React.useRef(transformAt);
-  latestTransformAt.current = transformAt;
 
   useIsomorphicLayoutEffect(() => {
     const outletRef = latestRef.current;
@@ -171,19 +161,13 @@ function WrapperBridge({ outletRef, direction, present, transformAt, blackBody, 
 
     const restoreWrapper = saveLayer(wrapper, WRAPPER_PROPERTIES);
     frameToScreen(wrapper, direction);
-    const releaseSprings = retainSpringKeyframes(
-      wrapper,
-      'transform',
-      () => (amount) => latestTransformAt.current(amount),
-    );
     const detach = attach(outletRef, wrapper);
 
     return () => {
       detach();
-      releaseSprings();
       restoreWrapper();
     };
-  }, [present, direction, nativeScale]);
+  }, [present, direction]);
 
   useIsomorphicLayoutEffect(() => {
     if (!present || !blackBody || !document.querySelector(WRAPPER_SELECTOR)) return;
@@ -192,44 +176,38 @@ function WrapperBridge({ outletRef, direction, present, transformAt, blackBody, 
     return restore;
   }, [present, blackBody]);
 
+  // After the wrapper's own styles are saved above. Written again when the window resizes.
   useIsomorphicLayoutEffect(() => {
-    if (!nativeScale || !present) return;
+    if (!present) return;
     const wrapper = document.querySelector<HTMLElement>(WRAPPER_SELECTOR);
-    if (wrapper) wrapper.style.transform = transformAt('var(--vaul-page-expand)');
-  }, [present, direction, nativeScale, transformAt]);
+    if (wrapper) wrapper.style.transform = transform;
+  }, [present, transform]);
 
   return null;
 }
 
-function usesScrollVariables() {
-  return typeof window !== 'undefined' && isIOS();
-}
-
-// Let the root keep its transform, scroll origin and body styles. A child
-// drives only the additional scale, using the same timeline as its sheet.
+/**
+ * A nested drawer steps the page back further. The root keeps its transform, origin and body
+ * styles; this drives only the extra scale, through a variable for the same reasons as the root's.
+ */
 export function NestedBackground({ depth, present }: { depth: number; present: boolean }) {
   const width = useWindowDimension('width');
   const step = width > WINDOW_TOP_OFFSET ? NESTED_DISPLACEMENT / (width - WINDOW_TOP_OFFSET) : 0;
-  const nativeScale = usesScrollVariables();
   const keyframes = React.useMemo(() => {
     const scaleAt = (level: number) => String(Math.max(0, 1 - level * step));
-    return { [nativeScale ? '--vaul-page-scale' : 'scale']: [scaleAt(depth - 2), scaleAt(depth - 1)] };
-  }, [depth, step, nativeScale]);
+    return { '--vaul-page-scale': [scaleAt(depth - 2), scaleAt(depth - 1)] };
+  }, [depth, step]);
   return (
     <DrawerOutlet
       keyframes={keyframes}
       render={(props: object) => (
-        <NestedBridge
-          nativeScale={nativeScale}
-          outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref}
-          present={present}
-        />
+        <NestedBridge outletRef={(props as { ref?: React.Ref<HTMLElement> }).ref} present={present} />
       )}
     />
   );
 }
 
-function NestedBridge({ outletRef, present, nativeScale }: Pick<BridgeProps, 'outletRef' | 'present' | 'nativeScale'>) {
+function NestedBridge({ outletRef, present }: Pick<BridgeProps, 'outletRef' | 'present'>) {
   const latest = React.useRef(outletRef);
   latest.current = outletRef;
   useIsomorphicLayoutEffect(() => {
@@ -246,13 +224,13 @@ function NestedBridge({ outletRef, present, nativeScale }: Pick<BridgeProps, 'ou
       '--drawer-dim',
       '--drawer-expand',
     ]);
-    if (nativeScale) wrapper.style.scale = 'var(--vaul-page-scale)';
+    wrapper.style.scale = 'var(--vaul-page-scale)';
     wrapper.style.setProperty('--vaul-background-progress', '1');
     const detach = attach(latest.current, wrapper);
     return () => {
       detach();
       restore();
     };
-  }, [present, nativeScale]);
+  }, [present]);
   return null;
 }

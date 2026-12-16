@@ -189,6 +189,32 @@ test('the scaled page follows each nested drawer and returns one level at a time
   expect(await width()).toBeCloseTo(initial, 0);
 });
 
+test('a drag moves the page without animating its transform', async ({ page }, info) => {
+  // Seeking a transform animation on every frame of a drag repainted the whole page in Chrome (#475).
+  test.skip(!!info.project.use.hasTouch, 'Pointer driver');
+  await page.goto('/with-scaled-background');
+  await openDrawer(page);
+  const wrapper = page.locator('[data-vaul-drawer-wrapper]');
+  const scaleOf = () =>
+    wrapper.evaluate((el) => Number(getComputedStyle(el).transform.match(/matrix\(([^,]+)/)?.[1] ?? 1));
+  const transformAnimations = () =>
+    wrapper.evaluate(
+      (el) =>
+        el
+          .getAnimations()
+          .filter((a) => (a.effect as KeyframeEffect).getKeyframes().some((k) => k.transform || k.scale)).length,
+    );
+  const open = await scaleOf();
+  const box = (await page.getByTestId('content').boundingBox())!;
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + 10);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step++) await page.mouse.move(x, box.y + 10 + step * 15);
+  await expect.poll(scaleOf).toBeGreaterThan(open + 0.001);
+  expect(await transformAnimations()).toBe(0);
+  await page.mouse.up();
+});
+
 test('iOS reuses the page across native drawers without attaching accelerated scroll transforms', async ({
   page,
 }, info) => {

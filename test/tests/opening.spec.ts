@@ -42,7 +42,7 @@ for (const query of ['', '?native']) {
           }
         ).springs,
     );
-    for (const on of ['data-vaul-drawer', 'data-vaul-overlay', 'data-vaul-drawer-wrapper']) {
+    for (const on of ['data-vaul-drawer', 'data-vaul-overlay']) {
       const own = springs.filter((spring) => spring.on === on);
       expect(own.length, on).toBeGreaterThan(0);
       for (const spring of own) {
@@ -50,6 +50,8 @@ for (const query of ['', '?native']) {
         expect(spring.frames, on).toBeGreaterThan(10);
       }
     }
+    // The page behind follows a number rather than animating its transform. See background.tsx.
+    expect(springs.filter((spring) => spring.on === 'data-vaul-drawer-wrapper')).toEqual([]);
     // It rises from the edge of the screen, with no travel out of sight first.
     const height = await page.getByTestId('content').evaluate((el) => (el as HTMLElement).offsetHeight);
     const drawer = springs.find((spring) => spring.on === 'data-vaul-drawer')!;
