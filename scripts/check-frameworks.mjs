@@ -40,6 +40,7 @@ try {
       if(!readFileSync(new URL(import.meta.resolve(entry)), 'utf8').length) throw Error('Missing '+entry);
     }
     for(const entry of ${JSON.stringify(adapters)}) import.meta.resolve('@vaul/'+entry);
+    if(!existsSync('node_modules/@vaul/core/PORTING.md')) throw Error('Missing the porting guide');
   `,
   ]);
   run('npx', ['--no-install', 'vaul-conformance', '--help']);

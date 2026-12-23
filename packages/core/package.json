@@ -3,7 +3,8 @@
   "version": "2.0.0-beta.0",
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "PORTING.md"
   ],
   "exports": {
     ".": {

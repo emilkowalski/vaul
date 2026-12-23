@@ -24,11 +24,18 @@ Use the framework's own templates, refs, and event handlers. The root options sh
 
 - `pnpm build:frameworks` builds React, the [shared core](packages/core/README.md), and the five new packages. Run `pnpm type-check:frameworks` after building.
 - `pnpm build:playground` builds the packages and all examples. Run `pnpm -C playground start` to serve an existing build. Rebuild after changing source files.
-- `pnpm check:frameworks` packs the six new packages and type-checks them together in an empty consumer without React.
+- `pnpm check:frameworks` packs the core, the five adapters and `@vaul/conformance`, then type-checks the adapters together in an empty consumer without React.
+- The frameworks in the playground, tests and scripts come from [one list](playground/frameworks.ts).
 - After building, `pnpm size:frameworks` reports initial and fully loaded gzip bytes, including styles and UI SDK and excluding framework peers. Tarball sizes are separate. Use `pnpm --silent size:frameworks --json` to save a baseline.
 - With the built playground running, `CPU=4 RUNS=5 pnpm --silent bench:frameworks > results.jsonl` measures the first open and close and five warm cycles for each framework with a basic drawer and a 500-row list. It uses Chromium on desktop and an emulated Pixel with 4× CPU slowdown. Frame intervals come from `requestAnimationFrame`. Compare runs on the same machine with other tests stopped.
 - `pnpm exec playwright install chromium firefox webkit` installs the browser engines. After building the playground, use `pnpm test:frameworks` for the shared tests or `pnpm test:frameworks --project=chromium -g 'controlled'` for a subset. The runner starts the static server automatically. Set `VAUL_PLAYGROUND_URL` to test an existing deployment.
 - `pnpm test` runs the existing React unit and browser tests. The iPhone and Pixel Playwright projects use emulation. Test mobile Safari and Chrome on hardware for keyboard, system gestures, and momentum scrolling.
+
+## Porting
+
+To bring Vaul to another framework, wrap [`@vaul/core`](packages/core/README.md) and follow the [porting guide](packages/core/PORTING.md). `npx vaul-conformance <module>` runs the browser tests that every adapter here passes.
+
+A community port is listed here only if it passes the full suite, with the suite version beside it.
 
 ## A bottom drawer
 
