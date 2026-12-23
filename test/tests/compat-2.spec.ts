@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openDrawer, waitForRest } from './helpers';
+import { waitForRest } from '../../packages/conformance/src/gestures';
+import { openDrawer } from './helpers';
 
 const log = (page: Page) => page.getByTestId('log').locator('li').allTextContents();
 

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { collectErrors, openDrawer, waitForRest } from './helpers';
+import { waitForRest } from '../../packages/conformance/src/gestures';
+import { collectErrors, openDrawer } from './helpers';
 
 // `/without-scaled-background` is a v1 page, unchanged: Portal, Overlay, asChild trigger,
 // `fixed bottom-0` content classes and a `container`.

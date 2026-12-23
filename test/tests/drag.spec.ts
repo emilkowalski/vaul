@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { openDrawer, pointerFor, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
+import { openDrawer } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/without-scaled-background');

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { swipe } from './gesture';
-import { pointerFor, trackDrawerSprings, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
+import { trackDrawerSprings } from './helpers';
 
 /** How much of the drawer is on screen, in px. */
 async function visibleHeight(page: Page) {

@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { waitForRest } from './helpers';
-import { swipe } from './gesture';
+import { swipe, waitForRest } from '../../packages/conformance/src/gestures';
 
 /**
  * No engine Playwright drives has an on-screen keyboard, so the visual viewport is replaced with

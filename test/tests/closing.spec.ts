@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { openDrawer } from './helpers';
-import { swipe } from './gesture';
+import { swipe } from '../../packages/conformance/src/gestures';
 
 // Seek the actual release batch so a slow CI frame can't skip the part we're testing.
 function captureExit(content: Locator) {

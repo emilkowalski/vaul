@@ -1,40 +1,5 @@
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-
-/** Whether the project emulates a touch screen, which decides how gestures are sent. */
-export const pointerFor = (testInfo: TestInfo) => (testInfo.project.use.hasTouch ? 'touch' : 'mouse');
-
-/**
- * Waits until the drawer has settled: no pending or running animations (a freshly
- * created animation is briefly `paused` before it starts), no drag in progress,
- * and the same position on two consecutive frames.
- */
-export async function waitForRest(locator: Locator) {
-  await expect
-    .poll(
-      () =>
-        locator.evaluate(async (el) => {
-          const busy = () =>
-            // Scroll-linked animations (the scroll-snap driver's) never finish; only timed ones count.
-            el
-              .getAnimations()
-              .some(
-                (a) =>
-                  (!a.timeline || a.timeline instanceof DocumentTimeline) &&
-                  (a.playState === 'running' || a.playState === 'paused' || a.pending),
-              ) ||
-            el.hasAttribute('data-dragging') ||
-            el.hasAttribute('data-starting-style') ||
-            el.hasAttribute('data-ending-style');
-          if (busy()) return false;
-          const before = el.getBoundingClientRect();
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          const after = el.getBoundingClientRect();
-          return !busy() && before.top === after.top && before.left === after.left;
-        }),
-      { timeout: 5000 },
-    )
-    .toBe(true);
-}
+import { expect, type Locator, type Page } from '@playwright/test';
+import { waitForRest } from '../../packages/conformance/src/gestures';
 
 export async function openDrawer(page: Page, trigger = 'trigger', content = 'content') {
   await expect(page.getByTestId(content)).toBeHidden();

@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { pointerFor, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
 
 // shadcn/ui's drawer.tsx, unchanged, positions content with `fixed` classes and fades the overlay
 // with tailwindcss-animate. It has to keep working on v2.

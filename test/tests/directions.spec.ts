@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { pointerFor, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
 
 const directions = [
   { name: 'top', index: 0, swipe: { dy: -350 } },

@@ -1,6 +1,6 @@
-import { touchSwipe } from './touch';
+import { touchSwipe, waitForRest } from '../../packages/conformance/src/gestures';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { openDrawer, trackDrawerSprings, waitForRest } from './helpers';
+import { openDrawer, trackDrawerSprings } from './helpers';
 
 /**
  * Plain bottom drawers on touch screens are moved by native scrolling. Drags need trusted touches,

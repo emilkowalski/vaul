@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { collectErrors, openDrawer, pointerFor, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
+import { collectErrors, openDrawer } from './helpers';
 
 const pages = [
   '/',

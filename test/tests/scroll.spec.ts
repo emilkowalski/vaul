@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { openDrawer, pointerFor, translateOf, waitForRest } from './helpers';
+import { pointerFor, swipe, waitForRest } from '../../packages/conformance/src/gestures';
+import { openDrawer, translateOf } from './helpers';
 
 test('the page accepts a wheel scroll before the drawer finishes exiting', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Wheel input on desktop projects');

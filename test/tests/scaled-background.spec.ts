@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { swipe } from './gesture';
-import { openDrawer, waitForRest } from './helpers';
+import { swipe, waitForRest } from '../../packages/conformance/src/gestures';
+import { openDrawer } from './helpers';
 
 test.describe('Scaled background', () => {
   test.beforeEach(async ({ page }) => {
