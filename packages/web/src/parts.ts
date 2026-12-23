@@ -1,5 +1,5 @@
-import type { Binding, DrawerInstance, PartName, PartProps } from '@vaul/core';
-import { OptionsElement, boolean } from './options.js';
+import { partOptions, type Binding, type DrawerInstance, type PartName, type PartProps } from '@vaul/core';
+import { OptionsElement, schema } from './options.js';
 import { findOwner, owners } from './root.js';
 
 const nativeAttributes = ['class', 'aria-label', 'aria-labelledby', 'title'];
@@ -122,7 +122,7 @@ abstract class Part<P extends PartName, E extends HTMLElement> extends OptionsEl
 export type TriggerProps = PartProps['trigger'];
 export interface Trigger extends TriggerProps {}
 export class Trigger extends Part<'trigger', HTMLButtonElement> {
-  static properties = { disabled: boolean, focusableWhenDisabled: boolean, payload: null, shortcut: String };
+  static properties = schema(partOptions.trigger);
   constructor() {
     super('trigger', button());
   }
@@ -131,7 +131,7 @@ export class Trigger extends Part<'trigger', HTMLButtonElement> {
 export type PortalProps = PartProps['portal'];
 export interface Portal extends PortalProps {}
 export class Portal extends Part<'portal', HTMLDivElement> {
-  static properties = { container: null, forceMount: boolean };
+  static properties = schema(partOptions.portal);
   constructor() {
     super('portal', document.createElement('div'));
     this.element.style.display = 'contents';
@@ -141,7 +141,7 @@ export class Portal extends Part<'portal', HTMLDivElement> {
 export type OverlayProps = PartProps['overlay'];
 export interface Overlay extends OverlayProps {}
 export class Overlay extends Part<'overlay', HTMLDivElement> {
-  static properties = { forceMount: boolean };
+  static properties = schema(partOptions.overlay);
   constructor() {
     super('overlay', document.createElement('div'));
     this.element.hidden = true;
@@ -151,18 +151,8 @@ export class Overlay extends Part<'overlay', HTMLDivElement> {
 export type ContentProps = PartProps['content'];
 export interface Content extends ContentProps {}
 export class Content extends Part<'content', HTMLDivElement> {
-  static properties = {
-    forceMount: boolean,
-    keepMounted: boolean,
-    initialFocus: String,
-    finalFocus: String,
-    onOpenAutoFocus: null,
-    onCloseAutoFocus: null,
-    onEscapeKeyDown: null,
-    onPointerDownOutside: null,
-    onFocusOutside: null,
-    onInteractOutside: null,
-  };
+  // In HTML, focus targets are selectors.
+  static properties = { ...schema(partOptions.content), initialFocus: String, finalFocus: String };
   constructor() {
     super('content', document.createElement('div'));
     this.element.hidden = true;
@@ -186,7 +176,7 @@ export class Description extends Part<'description', HTMLParagraphElement> {
 export type CloseProps = PartProps['close'];
 export interface Close extends CloseProps {}
 export class Close extends Part<'close', HTMLButtonElement> {
-  static properties = { value: String, action: null };
+  static properties = { ...schema(partOptions.close), value: String };
   constructor() {
     super('close', button());
   }
@@ -195,7 +185,7 @@ export class Close extends Part<'close', HTMLButtonElement> {
 export type HandleProps = PartProps['handle'];
 export interface Handle extends HandleProps {}
 export class Handle extends Part<'handle', HTMLDivElement | HTMLButtonElement> {
-  static properties = { preventCycle: boolean };
+  static properties = schema(partOptions.handle);
   private hitArea = document.createElement('span');
 
   constructor() {

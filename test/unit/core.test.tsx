@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from 'vitest';
-import { createDrawer, createDrawerController } from '../../packages/core/src';
+import { createDrawer, createDrawerController, shouldMount } from '../../packages/core/src';
 
 test('updating options on a closed drawer leaves retained parts untouched', async () => {
   const drawer = createDrawer();
@@ -95,4 +95,37 @@ test('external controls work with and without multiple stops', async () => {
   } finally {
     drawer.destroy();
   }
+});
+
+test('the handle gets a hit area unless the renderer already has one', async () => {
+  const drawer = createDrawer();
+  const bare = document.createElement('div');
+  const wrapped = document.createElement('div');
+  wrapped.innerHTML = '<span data-vaul-handle-hitarea>Grip</span>';
+  const bindings = [drawer.bind('handle', bare), drawer.bind('handle', wrapped)];
+  try {
+    await Promise.resolve();
+    expect(bare.innerHTML).toBe('<span data-vaul-handle-hitarea="" aria-hidden="true"></span>');
+    expect(wrapped.innerHTML).toBe('<span data-vaul-handle-hitarea="">Grip</span>');
+    for (const binding of bindings) binding.destroy();
+    expect(bare.childNodes).toHaveLength(0);
+    expect(wrapped.textContent).toBe('Grip');
+  } finally {
+    drawer.destroy();
+  }
+});
+
+test('the overlay follows the modal state and content can stay mounted while closed', () => {
+  const { state } = createDrawer();
+  const open = { ...state, present: true };
+  expect(shouldMount('overlay', state)).toBe(false);
+  expect(shouldMount('overlay', open)).toBe(true);
+  expect(shouldMount('overlay', { ...open, modal: false })).toBe(false);
+  expect(shouldMount('overlay', { ...open, modal: 'trap-focus' })).toBe(true);
+  expect(shouldMount('content', state)).toBe(false);
+  expect(shouldMount('content', { ...open, modal: false })).toBe(true);
+  for (const props of [{ keepMounted: true }, { forceMount: true }]) {
+    expect(shouldMount('content', state, props)).toBe(true);
+  }
+  expect(shouldMount('content', state, {}, { forceMount: true })).toBe(true);
 });

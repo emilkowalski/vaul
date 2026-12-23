@@ -1,9 +1,11 @@
 import {
   createDrawer,
+  rootOptions,
   type DialogProps,
   type DrawerInstance,
   type DrawerState,
   type OpenChangeDetails,
+  type OptionKind,
   type PartProps,
   type SnapPoint,
 } from '@vaul/core';
@@ -17,7 +19,8 @@ import {
   watch,
   type DefineSetupFnComponent,
   type InjectionKey,
-  type PropType,
+  type ComponentObjectPropsOptions,
+  type Prop,
   type ShallowRef,
 } from 'vue';
 
@@ -28,7 +31,19 @@ export const portalKey: InjectionKey<PartProps['portal']> = Symbol('VaulPortal')
 
 // Vue casts absent Boolean props to false. Core uses undefined for uncontrolled
 // values and for defaults such as modal and dismissible.
-export const optionalBoolean = { type: Boolean, default: undefined };
+const optionalBoolean = { type: Boolean, default: undefined };
+const constructors: { [K in OptionKind]?: Prop<unknown> } = {
+  boolean: optionalBoolean,
+  number: Number,
+  string: String,
+};
+
+/** Vue drops props a component doesn't declare, so declare whatever core accepts. */
+export const declare = (options: Record<string, OptionKind>): Record<string, Prop<unknown> | null> =>
+  Object.fromEntries(Object.entries(options).map(([name, kind]) => [name, constructors[kind] ?? null]));
+
+// Requests to open and close go out as events.
+const { onOpenChange: _, ...declared } = rootOptions;
 
 const events = {
   openChange: (_open: boolean, _details: OpenChangeDetails) => true,
@@ -82,47 +97,10 @@ export const Root: DefineSetupFnComponent<DrawerRootProps, typeof events> = defi
     name: 'VaulRoot',
     inheritAttrs: false,
     props: {
+      ...declare(declared),
       modelValue: optionalBoolean,
-      open: optionalBoolean,
-      defaultOpen: optionalBoolean,
-      onClose: null,
-      onAnimationEnd: null,
-      direction: null,
-      dismissible: optionalBoolean,
-      modal: { type: [Boolean, String] as PropType<DialogProps['modal']>, default: undefined },
-      snapPoints: null,
-      activeSnapPoint: null,
-      setActiveSnapPoint: null,
-      fadeFromIndex: Number,
-      snapToSequentialPoint: optionalBoolean,
-      handleOnly: optionalBoolean,
-      shouldScaleBackground: optionalBoolean,
-      setBackgroundColorOnScale: optionalBoolean,
-      container: null,
-      autoFocus: optionalBoolean,
-      onDrag: null,
-      onRelease: null,
-      driver: null,
-      physics: null,
-      modalAbove: null,
-      onSnapPointChange: null,
-      onDismissAttempt: null,
-      controller: null,
-      closeOnOutsidePress: optionalBoolean,
-      themeColor: optionalBoolean,
-      preventEdgeSwipe: optionalBoolean,
-      persistentElements: null,
-      expandOnScroll: optionalBoolean,
-      debug: optionalBoolean,
-      nested: optionalBoolean,
-      closeThreshold: Number,
-      scrollLockTimeout: Number,
-      fixed: optionalBoolean,
-      repositionInputs: optionalBoolean,
-      noBodyStyles: optionalBoolean,
-      disablePreventScroll: optionalBoolean,
-      preventScrollRestoration: optionalBoolean,
-    },
+      modal: { type: [Boolean, String], default: undefined },
+    } as ComponentObjectPropsOptions<DrawerRootProps>,
     emits: events,
   },
 );

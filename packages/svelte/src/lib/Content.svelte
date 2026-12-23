@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shouldMount } from '@vaul/core';
   import { part, useDrawer } from './context.svelte.js';
   import type { ContentProps } from './types.js';
 
@@ -33,7 +34,7 @@
   const present = $derived(context.state.present);
 </script>
 
-{#if present || keepMounted || forceMount || context.forceMount}
+{#if shouldMount('content', context.state, { keepMounted, forceMount }, context)}
   <div {...attrs} hidden={!present || attrs.hidden} bind:this={ref} {@attach content}>
     {@render children?.()}
   </div>

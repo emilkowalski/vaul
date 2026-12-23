@@ -13,6 +13,7 @@ import {
 import { registerDelegatedRoot, unregisterDelegatedRoot, type JSX } from '@solidjs/web';
 import {
   createDrawer,
+  shouldMount,
   type Binding,
   type DialogProps as Options,
   type DrawerInstance,
@@ -158,7 +159,7 @@ export function Overlay(props: OverlayProps) {
     return <div {...attrs} ref={ref} />;
   }
   return (
-    <Show when={state().present && state().modal !== false}>
+    <Show when={shouldMount('overlay', state())}>
       <MountedOverlay />
     </Show>
   );
@@ -184,7 +185,7 @@ export function Content(props: ContentProps) {
     return <div {...attrs} hidden={!state().present || props.hidden} ref={ref} />;
   }
   return (
-    <Show when={state().present || props.keepMounted || props.forceMount || portal?.forceMount}>
+    <Show when={shouldMount('content', state(), props, portal)}>
       <MountedContent />
     </Show>
   );
@@ -196,7 +197,7 @@ export function Handle(props: HandleProps) {
     <Show keyed when={state().resizable ? 'button' : 'div'}>
       {(tag) => {
         const { attrs, ref } = createPart('handle', props, 'preventCycle');
-        const hitArea = (
+        const hitArea = 'children' in props && (
           <span data-vaul-handle-hitarea="" aria-hidden="true">
             {props.children}
           </span>

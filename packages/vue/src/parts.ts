@@ -1,4 +1,4 @@
-import type { Binding, PartName, PartProps } from '@vaul/core';
+import { partOptions, shouldMount, type Binding, type PartName, type PartProps } from '@vaul/core';
 import {
   Fragment,
   defineComponent,
@@ -15,7 +15,7 @@ import {
   type HTMLAttributes,
   type VNode,
 } from 'vue';
-import { drawerKey, optionalBoolean, portalKey } from './root.js';
+import { declare, drawerKey, portalKey } from './root.js';
 
 const tags = {
   trigger: 'button',
@@ -44,7 +44,7 @@ export type DescriptionProps = Props<'description'>;
 export type HandleProps = Props<'handle'>;
 export type CloseProps = Props<'close'>;
 
-function part<P extends PartName>(name: P, declarations: ComponentObjectPropsOptions<PartProps[P]>) {
+function part<P extends PartName>(name: P) {
   return defineComponent(
     (props: PartProps[P], { attrs, expose, slots }) => {
       const context = inject(drawerKey, null);
@@ -76,12 +76,11 @@ function part<P extends PartName>(name: P, declarations: ComponentObjectPropsOpt
       }
 
       return () => {
-        if (name === 'overlay' && (!state.value.present || state.value.modal === false)) return null;
-        const content = props as PartProps['content'];
-        const hidden = name === 'content' && !state.value.present;
-        if (hidden && !content.keepMounted && !content.forceMount && !portal?.forceMount) {
+        if (name === 'overlay' && !shouldMount(name, state.value)) return null;
+        if (name === 'content' && !shouldMount(name, state.value, props as PartProps['content'], portal ?? undefined)) {
           return h(Fragment, []);
         }
+        const hidden = name === 'content' && !state.value.present;
 
         const tag = name === 'handle' && state.value.resizable ? 'button' : tags[name];
         const children = slots.default?.();
@@ -99,7 +98,7 @@ function part<P extends PartName>(name: P, declarations: ComponentObjectPropsOpt
             },
             attrs,
           ),
-          name === 'handle'
+          name === 'handle' && children
             ? [h('span', { 'data-vaul-handle-hitarea': '', 'aria-hidden': 'true' }, children)]
             : children,
         );
@@ -112,32 +111,16 @@ function part<P extends PartName>(name: P, declarations: ComponentObjectPropsOpt
     {
       name: 'Vaul' + name[0].toUpperCase() + name.slice(1),
       inheritAttrs: false,
-      props: declarations,
+      props: declare(partOptions[name]) as ComponentObjectPropsOptions<PartProps[P]>,
     },
   ) as DefineComponent<Props<P>, { element: PartElement<P> | null }>;
 }
 
-export const Trigger = part('trigger', {
-  disabled: optionalBoolean,
-  focusableWhenDisabled: optionalBoolean,
-  payload: null,
-  shortcut: String,
-});
-export const Portal = part('portal', { container: null, forceMount: optionalBoolean });
-export const Overlay = part('overlay', { forceMount: optionalBoolean });
-export const Content = part('content', {
-  initialFocus: null,
-  finalFocus: null,
-  keepMounted: optionalBoolean,
-  forceMount: optionalBoolean,
-  onOpenAutoFocus: null,
-  onCloseAutoFocus: null,
-  onEscapeKeyDown: null,
-  onPointerDownOutside: null,
-  onFocusOutside: null,
-  onInteractOutside: null,
-});
-export const Title = part('title', {});
-export const Description = part('description', {});
-export const Handle = part('handle', { preventCycle: optionalBoolean });
-export const Close = part('close', { value: null, action: null });
+export const Trigger = part('trigger');
+export const Portal = part('portal');
+export const Overlay = part('overlay');
+export const Content = part('content');
+export const Title = part('title');
+export const Description = part('description');
+export const Handle = part('handle');
+export const Close = part('close');

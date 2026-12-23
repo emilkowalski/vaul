@@ -28,3 +28,5 @@ await build({
 const sheet = await readFile('../../src/style.css', 'utf8');
 const { code } = await transform(sheet, { loader: 'css', minify: true, target: 'es2020' });
 await writeFile('dist/style.css', code);
+// Lets TypeScript check a bare import of the stylesheet.
+await writeFile('dist/style.css.d.ts', 'export {};\n');

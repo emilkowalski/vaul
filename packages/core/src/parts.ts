@@ -1,6 +1,7 @@
 import { mixNumber, retainSpringKeyframes } from '../../../src/spring-keyframes';
 import type { PartName, PartProps } from './api';
 import { mountContent, type Context } from './content';
+import { shouldMount } from './options';
 import { mountSlot, move, type Primitive } from './renderer';
 
 type Options = PartProps['trigger'] &
@@ -67,6 +68,14 @@ function handle(sdk: Primitive, ctx: Context, el: HTMLElement, initial: PartProp
     if (props.preventCycle) event.preventDefault();
   };
   if (resize) el.addEventListener('click', prevent);
+  // Enlarges the target to 44px. A renderer with children for the handle has to wrap them in
+  // this span itself. Moving nodes it may still update would break it.
+  const hitArea = el.querySelector('[data-vaul-handle-hitarea]') ? null : el.ownerDocument.createElement('span');
+  if (hitArea) {
+    hitArea.dataset.vaulHandleHitarea = '';
+    hitArea.setAttribute('aria-hidden', 'true');
+    el.append(hitArea);
+  }
   const slot = resize ? mountSlot(sdk, 'handle', el, {}) : null;
   return {
     update(next: PartProps['handle']) {
@@ -77,6 +86,7 @@ function handle(sdk: Primitive, ctx: Context, el: HTMLElement, initial: PartProp
     destroy() {
       slot?.destroy();
       el.removeEventListener('click', prevent);
+      hitArea?.remove();
       if (label) el.removeAttribute('aria-label');
       if (!resize) el.removeAttribute('aria-hidden');
       delete el.dataset.vaulHandle;
@@ -130,7 +140,7 @@ export function register(
 ): Registration {
   let binding: Mounted | undefined;
   let previous: unknown;
-  const conditional = name === 'overlay' || name === 'content';
+  const conditional = name === 'overlay' || name === 'content' ? name : undefined;
   const registration: Registration = {
     name,
     element,
@@ -140,7 +150,7 @@ export function register(
     },
     refresh() {
       const { state } = ctx;
-      const show = !conditional || (state.present && (name !== 'overlay' || state.modal !== false));
+      const show = !conditional || shouldMount(conditional, state);
       const key =
         name === 'handle'
           ? state.resizable

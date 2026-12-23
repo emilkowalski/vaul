@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shouldMount } from '@vaul/core';
   import { part, useDrawer } from './context.svelte.js';
   import type { OverlayProps } from './types.js';
 
@@ -7,7 +8,7 @@
   const overlay = part('overlay', () => ({ forceMount }));
 </script>
 
-{#if context.state.present && context.state.modal !== false}
+{#if shouldMount('overlay', context.state)}
   <div {...attrs} bind:this={ref} {@attach overlay}>
     {@render children?.()}
   </div>

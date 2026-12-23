@@ -1,8 +1,8 @@
-import type { SnapPoint } from '@vaul/core';
+import type { OptionKind, SnapPoint } from '@vaul/core';
 
 export const boolean = (value: string) => value !== 'false';
-export const snapPoint = (value: string): SnapPoint => (Number.isFinite(+value) ? +value : value);
-export const snapPoints = (value: string) =>
+const snapPoint = (value: string): SnapPoint => (Number.isFinite(+value) ? +value : value);
+const snapPoints = (value: string) =>
   value
     .split(',')
     .map((point) => point.trim())
@@ -11,6 +11,12 @@ export const snapPoints = (value: string) =>
 
 type Parser = (value: string) => unknown;
 type Schema = Record<string, Parser | null>;
+
+// Other kinds have no attribute form and are only properties.
+const parsers: { [K in OptionKind]?: Parser } = { boolean, number: Number, string: String, snapPoint, snapPoints };
+
+export const schema = (options: Record<string, OptionKind>): Schema =>
+  Object.fromEntries(Object.entries(options).map(([name, kind]) => [name, parsers[kind] ?? null]));
 
 // Keep absent booleans undefined, including 'open' (uncontrolled).
 export abstract class OptionsElement<T extends object> extends HTMLElement {

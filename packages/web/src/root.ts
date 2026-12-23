@@ -1,5 +1,6 @@
 import {
   createDrawer,
+  rootOptions,
   type DialogProps,
   type DrawerInstance,
   type DrawerDismissAttemptDetails,
@@ -7,7 +8,7 @@ import {
   type SnapPoint,
   type SnapPointChangeDetails,
 } from '@vaul/core';
-import { OptionsElement, boolean, snapPoint, snapPoints } from './options.js';
+import { OptionsElement, boolean, schema } from './options.js';
 
 // The native portal and content may be moved out of their original DOM tree.
 // Give their descendants the same context as the root, including nested drawers.
@@ -39,47 +40,9 @@ declare global {
 export interface Root extends DialogProps {}
 export class Root extends OptionsElement<DialogProps> {
   static properties = {
-    open: boolean,
-    defaultOpen: boolean,
-    direction: String,
-    dismissible: boolean,
+    ...schema(rootOptions),
     modal: (value: string) => (value === 'trap-focus' ? value : boolean(value)),
-    snapPoints,
-    activeSnapPoint: snapPoint,
-    fadeFromIndex: Number,
-    snapToSequentialPoint: boolean,
-    handleOnly: boolean,
-    shouldScaleBackground: boolean,
-    setBackgroundColorOnScale: boolean,
-    autoFocus: boolean,
-    driver: String,
-    modalAbove: snapPoint,
-    closeOnOutsidePress: boolean,
-    themeColor: boolean,
-    preventEdgeSwipe: boolean,
-    expandOnScroll: boolean,
-    debug: boolean,
-    nested: boolean,
-    closeThreshold: Number,
-    scrollLockTimeout: Number,
-    fixed: boolean,
-    repositionInputs: boolean,
-    noBodyStyles: boolean,
-    disablePreventScroll: boolean,
-    preventScrollRestoration: boolean,
-    onOpenChange: null,
-    onClose: null,
-    onAnimationEnd: null,
-    setActiveSnapPoint: null,
-    container: null,
-    onDrag: null,
-    onRelease: null,
-    physics: null,
-    onSnapPointChange: null,
-    onDismissAttempt: null,
-    controller: null,
-    persistentElements: null,
-  } satisfies Record<keyof DialogProps, unknown>;
+  };
 
   private parent?: DrawerInstance;
   private instance?: DrawerInstance;

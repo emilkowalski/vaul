@@ -25,6 +25,7 @@ import { register, type Registration } from './parts';
 import { mountOutlet } from './renderer';
 
 export * from './api';
+export * from './options';
 
 const stacks = new WeakMap<DrawerInstance, Stack>();
 let nextId = 0;

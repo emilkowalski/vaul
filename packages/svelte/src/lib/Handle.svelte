@@ -17,5 +17,5 @@
   {@attach events}
   {@attach handle}
 >
-  <span data-vaul-handle-hitarea="" aria-hidden="true">{@render children?.()}</span>
+  {#if children}<span data-vaul-handle-hitarea="" aria-hidden="true">{@render children()}</span>{/if}
 </svelte:element>
