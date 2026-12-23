@@ -32,6 +32,7 @@
     "solid-js": "^2.0.6"
   },
   "devDependencies": {
+    "@vaul/conformance": "workspace:*",
     "@solidjs/compiler": "2.0.5",
     "@solidjs/web": "2.0.6",
     "esbuild": "0.28.2",

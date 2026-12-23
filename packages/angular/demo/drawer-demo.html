@@ -1,39 +1,45 @@
 @let config = demo();
 <ng-container vaulRoot [options]="config.options" #drawer="vaulRoot">
   <button vaulTrigger class="demo-trigger" [attr.data-testid]="prefix() + 'trigger'">{{ config.trigger }}</button>
+  @if (config.late; as late) {
+  <vaul-late [register]="late" />
+  }
   <div vaulPortal [forceMount]="config.forceMount">
     @if (drawer.state().present && drawer.state().modal !== false) {
-      <div vaulOverlay class="demo-overlay" [attr.data-testid]="prefix() + 'overlay'"></div>
-    }
-    @if (drawer.state().present || config.forceMount || config.content?.forceMount || config.content?.keepMounted) {
-      <div vaulContent [options]="config.content" class="demo-content" [attr.data-testid]="prefix() + 'content'">
-        @if (drawer.state().resizable) {
-          <button vaulHandle type="button" [preventCycle]="config.preventCycle" [attr.data-testid]="prefix() + 'handle'"></button>
-        } @else {
-          <div vaulHandle [preventCycle]="config.preventCycle" [attr.data-testid]="prefix() + 'handle'"></div>
+    <div vaulOverlay class="demo-overlay" [attr.data-testid]="prefix() + 'overlay'"></div>
+    } @if (drawer.state().present || config.forceMount || config.content?.forceMount || config.content?.keepMounted) {
+    <div vaulContent [options]="config.content" class="demo-content" [attr.data-testid]="prefix() + 'content'">
+      @if (drawer.state().resizable) {
+      <button
+        vaulHandle
+        type="button"
+        [preventCycle]="config.preventCycle"
+        [attr.data-testid]="prefix() + 'handle'"
+      ></button>
+      } @else {
+      <div vaulHandle [preventCycle]="config.preventCycle" [attr.data-testid]="prefix() + 'handle'"></div>
+      }
+      <div class="demo-body" [attr.tabindex]="config.list ? 0 : null" [attr.data-testid]="prefix() + 'scroller'">
+        <h2 vaulTitle class="demo-title">{{ config.heading }}</h2>
+        <p vaulDescription class="demo-description">{{ config.description }}</p>
+        @if (config.noDrag) {
+        <div data-vaul-no-drag="" [attr.data-testid]="prefix() + 'no-drag'">Drag here to select text</div>
+        } @if (config.list; as list) {
+        <ol class="demo-list">
+          @for (item of list; track $index) {
+          <li>{{ item }}</li>
+          }
+        </ol>
+        } @if (config.onPress; as onPress) {
+        <button type="button" (click)="onPress()" [attr.data-testid]="prefix() + 'action'">Press</button>
+        } @if (config.input) {
+        <input class="demo-input" aria-label="Note" placeholder="Write a note" />
+        } @if (config.nested; as nested) {
+        <vaul-demo [demo]="nested" [prefix]="prefix() + 'nested-'" />
         }
-        <div class="demo-body" [attr.tabindex]="config.list ? 0 : null" [attr.data-testid]="prefix() + 'scroller'">
-          <h2 vaulTitle class="demo-title">{{ config.heading }}</h2>
-          <p vaulDescription class="demo-description">{{ config.description }}</p>
-          @if (config.noDrag) {
-            <div data-vaul-no-drag="" [attr.data-testid]="prefix() + 'no-drag'">Drag here to select text</div>
-          }
-          @if (config.list; as list) {
-            <ol class="demo-list">
-              @for (item of list; track $index) {
-                <li>{{ item }}</li>
-              }
-            </ol>
-          }
-          @if (config.input) {
-            <input class="demo-input" aria-label="Note" placeholder="Write a note" />
-          }
-          @if (config.nested; as nested) {
-            <vaul-demo [demo]="nested" [prefix]="prefix() + 'nested-'" />
-          }
-        </div>
-        <button vaulClose class="demo-close" [attr.data-testid]="prefix() + 'close'">Close</button>
       </div>
+      <button vaulClose class="demo-close" [attr.data-testid]="prefix() + 'close'">Close</button>
+    </div>
     }
   </div>
 </ng-container>

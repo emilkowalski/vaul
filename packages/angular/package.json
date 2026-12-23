@@ -35,6 +35,7 @@
     "@angular/core": "^22.0.0"
   },
   "devDependencies": {
+    "@vaul/conformance": "workspace:*",
     "@angular/compiler": "22.3.4",
     "@angular/compiler-cli": "22.3.4",
     "@angular/core": "22.3.4",

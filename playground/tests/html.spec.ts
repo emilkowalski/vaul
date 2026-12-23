@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { test } from './helpers';
+import { test } from '@vaul/conformance/harness';
 
 test('HTML markup upgrades, preserves properties and dispatches cancelable requests', async ({ page }) => {
   // The standard playground constructs elements in JavaScript. An HTML consumer

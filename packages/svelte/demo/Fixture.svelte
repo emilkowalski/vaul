@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { Demo } from '../../../playground/src/demo.js';
+  import type { Demo } from '@vaul/conformance';
   import { Drawer } from '@vaul/svelte';
+  import Late from './Late.svelte';
 
   let { demo }: { demo: Demo } = $props();
 
@@ -12,6 +13,9 @@
 {#snippet drawer(item: Demo, prefix: string)}
   <Drawer.Root {...item.options}>
     <Drawer.Trigger class="demo-trigger" data-testid={prefix + 'trigger'}>{item.trigger}</Drawer.Trigger>
+    {#if item.late}
+      <Late register={item.late} />
+    {/if}
     <Drawer.Portal forceMount={item.forceMount}>
       <Drawer.Overlay class="demo-overlay" data-testid={prefix + 'overlay'} />
       <Drawer.Content {...item.content} class="demo-content" data-testid={prefix + 'content'}>
@@ -29,6 +33,9 @@
                 <li>{label}</li>
               {/each}
             </ol>
+          {/if}
+          {#if item.onPress}
+            <button type="button" onclick={item.onPress} data-testid={prefix + 'action'}>Press</button>
           {/if}
           {#if item.input}
             <input class="demo-input" aria-label="Note" placeholder="Write a note" />

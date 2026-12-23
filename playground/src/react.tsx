@@ -1,6 +1,13 @@
+import { useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Drawer, type DialogProps } from 'vaul';
-import type { Demo, Mount } from './demo';
+import type { Demo, Mount } from '@vaul/conformance';
+
+function Late({ register }: { register: NonNullable<Demo['late']> }) {
+  const [shown, show] = useState(false);
+  useLayoutEffect(() => register(show), [register]);
+  return shown ? <p data-testid="late">Late</p> : null;
+}
 
 function Fixture({ demo, prefix = '' }: { demo: Demo; prefix?: string }) {
   // React's drag event includes Vaul's legacy React pointer-event surface.
@@ -10,6 +17,7 @@ function Fixture({ demo, prefix = '' }: { demo: Demo; prefix?: string }) {
       <Drawer.Trigger className="demo-trigger" data-testid={prefix + 'trigger'}>
         {demo.trigger}
       </Drawer.Trigger>
+      {demo.late && <Late register={demo.late} />}
       <Drawer.Portal forceMount={demo.forceMount || undefined}>
         <Drawer.Overlay className="demo-overlay" data-testid={prefix + 'overlay'} />
         <Drawer.Content
@@ -33,6 +41,11 @@ function Fixture({ demo, prefix = '' }: { demo: Demo; prefix?: string }) {
                   <li key={i}>{text}</li>
                 ))}
               </ol>
+            )}
+            {demo.onPress && (
+              <button type="button" onClick={demo.onPress} data-testid={prefix + 'action'}>
+                Press
+              </button>
             )}
             {demo.input && <input className="demo-input" aria-label="Note" placeholder="Write a note" />}
             {demo.nested && <Fixture demo={demo.nested} prefix={prefix + 'nested-'} />}

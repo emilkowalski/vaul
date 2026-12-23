@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { waitForRest } from '../../test/tests/helpers';
-import { closed, frameworks, go, open, test } from './helpers';
+import { waitForRest } from '../gestures.js';
+import { closed, frameworks, go, open, test } from '../harness.js';
 
 for (const framework of frameworks)
   test.describe(framework, () => {
@@ -153,6 +153,22 @@ for (const framework of frameworks)
       await closed(page);
     });
 
+    test('unmounting an open drawer gives the page back', async ({ page }) => {
+      await go(page, framework, 'scaled');
+      await open(page);
+      const wrapper = page.locator('[data-vaul-drawer-wrapper]');
+      await expect(wrapper).not.toHaveCSS('transform', 'none');
+      // The page is inert behind the drawer, so the switcher can't be clicked.
+      await page.locator('nav button[value="basic"]').evaluate((button: HTMLElement) => button.click());
+      await expect(page.locator('#mount')).toHaveAttribute('aria-busy', 'false');
+      await expect(page.locator('[inert], [data-slot=drawer-viewport]')).toHaveCount(0);
+      await expect(wrapper).toHaveCSS('transform', 'none');
+      await expect(wrapper).toHaveCSS('scale', 'none');
+      await open(page);
+      await page.keyboard.press('Escape');
+      await closed(page);
+    });
+
     test('WCAG checks on the switcher and open drawer', async ({ page, browserName }) => {
       test.skip(browserName !== 'chromium', 'axe on desktop and mobile Chromium');
       await go(page, framework, 'scroll');
@@ -169,7 +185,7 @@ for (const framework of frameworks)
 test('switch through every renderer twice with a large list and no stale portals', async ({ page }) => {
   test.setTimeout(90000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await go(page, 'web', 'heavy');
+  await go(page, frameworks.at(-1)!, 'heavy');
   for (const name of [...frameworks, ...frameworks]) {
     await page
       .locator('label')

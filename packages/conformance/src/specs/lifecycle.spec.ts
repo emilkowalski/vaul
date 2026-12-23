@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import { waitForRest } from '../../test/tests/helpers';
-import type { Demo, Mount } from '../src/demo';
-import { closed, frameworks, go, open, test } from './helpers';
+import { waitForRest } from '../gestures.js';
+import type { Demo, Framework, Mount } from '../demo.js';
+import { closed, frameworks, go, open, test } from '../harness.js';
 
 // Exercise consumer-driven updates without the playground's switcher or event log.
 async function fixture(
@@ -11,6 +11,8 @@ async function fixture(
     options: Pick<Demo['options'], 'defaultOpen' | 'snapPoints' | 'activeSnapPoint'>;
     preventCycle?: boolean;
     inFrame?: boolean;
+    press?: boolean;
+    late?: boolean;
   } = { options: {} },
 ) {
   await page.route('**/fixture.html', (route) =>
@@ -27,8 +29,11 @@ async function fixture(
   await page.goto('/fixture.html');
   return page.evaluateHandle(
     async ({ name, initial }) => {
-      const { mount }: { mount: Mount } = await import('/' + name + '/index.js');
+      const load = (path: string) => import(new URL(path, location.origin).href);
+      const { default: list }: { default: Framework[] } = await load('frameworks.js');
+      const { mount }: { mount: Mount } = await load(list.find((item) => item.id === name)!.module);
       const events: string[] = [];
+      let late: ((shown: boolean) => void) | undefined;
       const demo: Demo = {
         heading: 'Test dialog',
         description: 'Made for testing',
@@ -41,6 +46,8 @@ async function fixture(
           onClose: () => events.push('close'),
           onAnimationEnd: (next) => events.push(next ? 'enter' : 'exit'),
         },
+        onPress: initial.press ? () => events.push('press') : undefined,
+        late: initial.late ? (show) => void (late = show) : undefined,
         content: {
           onEscapeKeyDown(event) {
             events.push('prevented');
@@ -51,6 +58,7 @@ async function fixture(
       const instance = await mount(document.querySelector('main')!, demo);
       return {
         events,
+        late: (shown: boolean) => late!(shown),
         change(options: Demo['options']) {
           demo.options = { ...demo.options, ...options };
           demo.content = {};
@@ -161,6 +169,47 @@ for (const framework of frameworks)
       await instance.evaluate((i) => i.destroy());
       await expect(page.locator('[data-slot="drawer-viewport"],[data-vaul-overlay],[inert]')).toHaveCount(0);
       await expect(frame.locator('*')).toHaveCount(0);
+    });
+
+    test('the handle becomes a button and back as snap points change while open', async ({ page }) => {
+      const instance = await fixture(page, framework, { inFrame: false, options: {} });
+      const panel = await open(page);
+      const button = page.getByRole('button', { name: 'Resize drawer' });
+      await expect(button).toHaveCount(0);
+      await instance.evaluate((i) => i.change({ snapPoints: [0.45, 0.9] }));
+      await waitForRest(panel);
+      await button.press('End');
+      await expect(panel).toHaveAttribute('data-snap-point', '0.9');
+      await instance.evaluate((i) => i.change({ snapPoints: undefined }));
+      await expect(button).toHaveCount(0);
+      await expect(page.getByTestId('handle')).toHaveAttribute('data-vaul-handle', '');
+      await instance.evaluate((i) => i.destroy());
+    });
+
+    test('a sibling that renders on its own next to an open drawer', async ({ page }) => {
+      const instance = await fixture(page, framework, { inFrame: false, late: true, options: {} });
+      const panel = await open(page);
+      const late = page.locator('main').getByTestId('late');
+      for (const count of [1, 0, 1]) {
+        await instance.evaluate((i, shown) => i.late(shown), count === 1);
+        await expect(late).toHaveCount(count);
+      }
+      await expect(panel).toHaveAttribute('data-state', 'open');
+      await page.getByTestId('close').click();
+      await expect(panel).toBeHidden();
+      await open(page);
+      await instance.evaluate((i) => i.destroy());
+      await expect(late).toHaveCount(0);
+      await expect(page.locator('[data-slot="drawer-viewport"],[data-vaul-overlay],[inert]')).toHaveCount(0);
+    });
+
+    // Core moves the portal, which can take it out of the element a framework delegates events to.
+    test("the framework's own event handlers run inside the moved portal", async ({ page }) => {
+      const instance = await fixture(page, framework, { inFrame: false, press: true, options: {} });
+      await open(page);
+      await page.getByTestId('action').click();
+      expect(await instance.evaluate((i) => i.events)).toEqual(['enter', 'press']);
+      await instance.evaluate((i) => i.destroy());
     });
 
     test('programmatic reopen interrupts exit without stale completion', async ({ page }) => {

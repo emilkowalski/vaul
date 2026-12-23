@@ -1,11 +1,12 @@
 // Run against a built playground. Each page loads one real package entry.
 // CPU throttling is emulation. Frame intervals are main-thread rAF samples.
 import { chromium, devices } from '@playwright/test';
+import { frameworks as list } from '../playground/frameworks.ts';
 
 const baseURL = process.env.VAUL_PLAYGROUND_URL ?? 'http://127.0.0.1:3460';
 const rate = Number(process.env.CPU ?? 4);
 const runs = Number(process.env.RUNS ?? 5);
-const frameworks = ['react', 'vue', 'svelte', 'solid', 'angular', 'web'];
+const frameworks = list.map(({ id }) => id);
 if (process.env.REVERSE === '1') frameworks.reverse();
 if (!Number.isInteger(runs) || runs < 1 || !Number.isFinite(rate) || rate < 1)
   throw Error('Expected RUNS >= 1 and CPU >= 1');

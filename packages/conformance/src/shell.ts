@@ -1,14 +1,9 @@
-import type { Demo, Mount, MountedDemo } from './demo';
-import { examples } from './examples';
+import type { Demo, Framework, Mount, MountedDemo } from './demo.js';
+import { examples } from './examples.js';
 
-const frameworks: Record<string, string> = {
-  react: 'React',
-  vue: 'Vue',
-  svelte: 'Svelte',
-  solid: 'Solid',
-  angular: 'Angular',
-  web: 'Web Components',
-};
+const load = (path: string) => import(path);
+const { default: list }: { default: Framework[] } = await load('./frameworks.js');
+const frameworks = Object.fromEntries(list.map((item) => [item.id, item]));
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const example = node<HTMLSelectElement>('example');
 const events = node('events');
@@ -19,19 +14,20 @@ function selection(key: string, values: object, fallback: string) {
   const value = url.searchParams.get(key);
   return value && Object.hasOwn(values, value) ? value : fallback;
 }
-let framework = selection('framework', frameworks, 'react');
+let framework = selection('framework', frameworks, list[0].id);
 let current = selection('example', examples, 'basic');
 let mounted: MountedDemo | undefined;
 let generation = 0;
 
-for (const [value, name] of Object.entries(frameworks)) {
+for (const { id: value, label: name } of list) {
   const label = document.createElement('label');
   const input = document.createElement('input');
   input.type = 'radio';
   input.name = 'framework';
   input.value = value;
   input.checked = value === framework;
-  input.onchange = () => {
+  // Unlike change, click also fires for the current framework, which mounts it again.
+  input.onclick = () => {
     framework = value;
     void show();
   };
@@ -90,12 +86,13 @@ async function show() {
   mounted = undefined;
   events.replaceChildren();
   target.setAttribute('aria-busy', 'true');
+  target.removeAttribute('data-error');
   const host = document.createElement('div');
   target.replaceChildren(host);
   document.body.dataset.example = key;
   document.body.dataset.framework = renderer;
-  document.title = data.heading + ' · ' + frameworks[renderer] + ' · Vaul';
-  node('runtime').textContent = renderer === 'react' ? 'vaul' : '@vaul/' + renderer;
+  document.title = data.heading + ' · ' + frameworks[renderer].label + ' · Vaul';
+  node('runtime').textContent = frameworks[renderer].package;
   node('heading').textContent = data.heading;
   node('guide').textContent = data.description;
   node('driver').textContent = 'Ready';
@@ -144,8 +141,7 @@ async function show() {
     mounted?.update({ ...demo });
   }
   try {
-    const entry = './' + renderer + '/index.js';
-    const { mount }: { mount: Mount } = await import(entry);
+    const { mount }: { mount: Mount } = await load(frameworks[renderer].module);
     if (serial !== generation) return;
     const instance = await mount(host, demo);
     if (serial !== generation) {
@@ -156,8 +152,9 @@ async function show() {
     target.setAttribute('aria-busy', 'false');
   } catch (error) {
     if (serial !== generation) return;
+    target.dataset.error = String(error);
     target.setAttribute('aria-busy', 'false');
-    target.textContent = 'Could not load ' + frameworks[renderer] + '. Reload the page to try again.';
+    target.textContent = 'Could not load ' + frameworks[renderer].label + '. Reload the page to try again.';
     console.error(error);
   }
 }

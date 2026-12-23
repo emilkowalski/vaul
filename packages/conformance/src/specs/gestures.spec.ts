@@ -1,8 +1,6 @@
 import { expect } from '@playwright/test';
-import { swipe } from '../../test/tests/gesture';
-import { pointerFor, waitForRest } from '../../test/tests/helpers';
-import { touchSwipe } from '../../test/tests/touch';
-import { closed, frameworks, go, open, test } from './helpers';
+import { pointerFor, swipe, touchSwipe, waitForRest } from '../gestures.js';
+import { closed, frameworks, go, open, test } from '../harness.js';
 
 const at = { x: 32, y: 30 };
 for (const framework of frameworks)

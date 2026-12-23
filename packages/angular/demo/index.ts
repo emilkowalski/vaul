@@ -1,13 +1,28 @@
-import { Component, ViewEncapsulation, createComponent, input } from '@angular/core';
+import { Component, ViewEncapsulation, createComponent, input, signal, type OnInit } from '@angular/core';
 import { createApplication } from '@angular/platform-browser';
-import type { Demo, Mount } from '../../../playground/src/demo';
+import type { Demo, Mount } from '@vaul/conformance';
 import { Drawer } from '@vaul/angular';
+
+@Component({
+  selector: 'vaul-late',
+  template: `@if (shown()) {
+    <p data-testid="late">Late</p>
+    }`,
+})
+class Late implements OnInit {
+  readonly register = input.required<NonNullable<Demo['late']>>();
+  readonly shown = signal(false);
+  ngOnInit() {
+    this.register()((next) => this.shown.set(next));
+  }
+}
 
 @Component({
   selector: 'vaul-demo',
   host: { style: 'display: contents' },
   encapsulation: ViewEncapsulation.None,
   imports: [
+    Late,
     Drawer.Root,
     Drawer.Trigger,
     Drawer.Portal,

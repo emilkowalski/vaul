@@ -28,6 +28,7 @@
     "@vaul/core": "workspace:*"
   },
   "devDependencies": {
+    "@vaul/conformance": "workspace:*",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
   }

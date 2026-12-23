@@ -1,5 +1,5 @@
 import { createApp, h, shallowRef } from 'vue';
-import type { Demo, Mount } from '../../../playground/src/demo';
+import type { Demo, Mount } from '@vaul/conformance';
 import DemoDrawer from './DemoDrawer.vue';
 
 // A caller can reuse and mutate its options between updates. Keep the

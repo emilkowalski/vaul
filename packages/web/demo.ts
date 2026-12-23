@@ -1,4 +1,4 @@
-import type { Demo, Mount, MountedDemo } from '../../playground/src/demo.js';
+import type { Demo, Mount, MountedDemo } from '@vaul/conformance';
 import { Drawer } from '@vaul/web';
 
 function drawer(target: HTMLElement, initial: Demo, prefix = ''): MountedDemo {
@@ -39,10 +39,18 @@ function drawer(target: HTMLElement, initial: Demo, prefix = ''): MountedDemo {
   noDrag.textContent = 'Drag here to select text';
   const list = document.createElement('ol');
   list.className = 'demo-list';
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.dataset.testid = prefix + 'action';
+  action.textContent = 'Press';
   const input = document.createElement('input');
   input.className = 'demo-input';
   input.setAttribute('aria-label', 'Note');
   input.placeholder = 'Write a note';
+  const late = document.createElement('p');
+  late.dataset.testid = 'late';
+  late.textContent = 'Late';
+  initial.late?.((shown) => (shown ? portal.before(late) : late.remove()));
   let nested: MountedDemo | undefined;
 
   function update(demo: Demo) {
@@ -67,6 +75,9 @@ function drawer(target: HTMLElement, initial: Demo, prefix = ''): MountedDemo {
       body.removeAttribute('tabindex');
       list.remove();
     }
+    action.onclick = demo.onPress ?? null;
+    if (demo.onPress && !action.parentNode) body.append(action);
+    if (!demo.onPress) action.remove();
     if (demo.input && !input.parentNode) (demo.list ? list : demo.noDrag ? noDrag : description).after(input);
     if (!demo.input) input.remove();
 

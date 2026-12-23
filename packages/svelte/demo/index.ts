@@ -1,5 +1,5 @@
 import { flushSync, mount as mountComponent, unmount } from 'svelte';
-import type { Mount } from '../../../playground/src/demo.js';
+import type { Mount } from '@vaul/conformance';
 import Fixture from './Fixture.svelte';
 
 export const mount: Mount = (target, demo) => {

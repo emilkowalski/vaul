@@ -1,7 +1,17 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createSignal, For, Show, untrack } from 'solid-js';
 import { render } from '@solidjs/web';
 import { Drawer } from '@vaul/solid';
-import type { Demo, Mount } from '../../../playground/src/demo';
+import type { Demo, Mount } from '@vaul/conformance';
+
+function Late(props: { register: NonNullable<Demo['late']> }) {
+  const [shown, show] = createSignal(false);
+  untrack(() => props.register)((next) => show(next));
+  return (
+    <Show when={shown()}>
+      <p data-testid="late">Late</p>
+    </Show>
+  );
+}
 
 function Example(props: { demo: Demo; prefix: string }) {
   const id = (name: string) => props.prefix + name;
@@ -10,6 +20,7 @@ function Example(props: { demo: Demo; prefix: string }) {
       <Drawer.Trigger class="demo-trigger" data-testid={id('trigger')}>
         {props.demo.trigger}
       </Drawer.Trigger>
+      <Show when={props.demo.late}>{(late) => <Late register={late()} />}</Show>
       <Drawer.Portal forceMount={props.demo.forceMount}>
         <Drawer.Overlay class="demo-overlay" data-testid={id('overlay')} />
         <Drawer.Content {...props.demo.content} class="demo-content" data-testid={id('content')}>
@@ -28,6 +39,11 @@ function Example(props: { demo: Demo; prefix: string }) {
                   <For each={list()}>{(item) => <li>{item}</li>}</For>
                 </ol>
               )}
+            </Show>
+            <Show when={props.demo.onPress}>
+              <button type="button" onClick={() => props.demo.onPress?.()} data-testid={id('action')}>
+                Press
+              </button>
             </Show>
             <Show when={props.demo.input}>
               <input class="demo-input" aria-label="Note" placeholder="Write a note" />

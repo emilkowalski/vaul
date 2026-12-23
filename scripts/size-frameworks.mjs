@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { frameworks } from '../playground/frameworks.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'vaul-size-'));
@@ -45,8 +46,7 @@ function compiler(name) {
   };
 }
 
-async function measure(name) {
-  const pkg = name === 'react' ? 'vaul' : '@vaul/' + name;
+async function measure({ id: name, package: pkg }) {
   const entry = name === 'angular' ? "import '@vaul/angular/styles.css';" : '';
   const result = await build({
     absWorkingDir: cwd(name),
@@ -106,7 +106,7 @@ function pack(name) {
 
 try {
   const result = {};
-  for (const name of ['react', 'vue', 'solid', 'svelte', 'angular', 'web']) result[name] = await measure(name);
+  for (const framework of frameworks) result[framework.id] = await measure(framework);
   if (!process.argv.includes('--no-pack')) {
     for (const name of [...Object.keys(result), 'core']) result[name] = { ...result[name], tarball: pack(name) };
   }

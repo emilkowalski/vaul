@@ -1,7 +1,7 @@
 import { test as base, expect, type Page } from '@playwright/test';
-import { waitForRest } from '../../test/tests/helpers';
+import { waitForRest } from './gestures.js';
 
-export const frameworks = ['react', 'vue', 'svelte', 'solid', 'angular', 'web'];
+export const frameworks = (process.env.VAUL_CONFORMANCE ?? '').split(',').filter(Boolean);
 export const test = base.extend<{ errors: string[] }>({
   errors: [
     async ({ page }, use) => {
@@ -18,7 +18,10 @@ export const test = base.extend<{ errors: string[] }>({
 });
 export async function go(page: Page, framework: string, example = 'basic') {
   await page.goto('/?framework=' + framework + '&example=' + example);
-  await expect(page.locator('#mount')).toHaveAttribute('aria-busy', 'false');
+  const target = page.locator('#mount');
+  await expect(target).toHaveAttribute('aria-busy', 'false');
+  const error = await target.getAttribute('data-error');
+  if (error) throw new Error('mount() failed. ' + error);
   await expect(page.getByTestId('trigger')).toHaveAttribute('data-state', 'closed');
 }
 export async function open(page: Page, prefix = '') {

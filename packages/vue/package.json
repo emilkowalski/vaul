@@ -30,6 +30,7 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@vaul/conformance": "workspace:*",
     "@vitejs/plugin-vue": "^6.0.0",
     "typescript": "5.9.3",
     "vite": "^7.0.0",

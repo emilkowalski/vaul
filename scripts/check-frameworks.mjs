@@ -2,20 +2,22 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { frameworks } from '../playground/frameworks.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const dir = mkdtempSync(join(tmpdir(), 'vaul-frameworks-'));
 const run = (command, args, cwd = dir) => execFileSync(command, args, { cwd, stdio: 'inherit' });
-const adapters = ['angular', 'solid', 'svelte', 'vue', 'web'];
+const adapters = frameworks.map(({ id }) => id).filter((id) => id !== 'react');
 
 try {
   const peers = [];
-  for (const name of ['core', ...adapters]) {
+  for (const name of ['core', 'conformance', ...adapters]) {
     const path = join(root, 'packages', name);
     run('pnpm', ['pack', '--pack-destination', dir], path);
     const pkg = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'));
     for (const peer of Object.keys(pkg.peerDependencies ?? {})) {
-      peers.push(peer + '@' + pkg.devDependencies[peer]);
+      // Core comes from its own tarball.
+      if (peer !== '@vaul/core') peers.push(peer + '@' + pkg.devDependencies[peer]);
     }
   }
 
@@ -40,6 +42,7 @@ try {
     for(const entry of ${JSON.stringify(adapters)}) import.meta.resolve('@vaul/'+entry);
   `,
   ]);
+  run('npx', ['--no-install', 'vaul-conformance', '--help']);
   const parts = [
     'Root',
     'NestedRoot',
