@@ -31,10 +31,10 @@ export function LogProvider({ children }: { children: React.ReactNode }) {
                 Clear
               </button>
             </div>
-            {entries.length === 0 ? <p className="text-zinc-400">Nothing yet. Open a drawer.</p> : null}
+            {entries.length === 0 ? <p className="text-zinc-500">Nothing yet. Open a drawer.</p> : null}
             {entries.map((entry) => (
               <div key={entry.id} className="flex gap-2 py-0.5 border-b border-zinc-100 last:border-0">
-                <span className="text-zinc-400 shrink-0">{entry.time}</span>
+                <span className="text-zinc-500 shrink-0">{entry.time}</span>
                 <span className="text-zinc-500 shrink-0">{entry.source}</span>
                 <span className="text-zinc-900 break-all">{entry.text}</span>
               </div>
@@ -115,7 +115,7 @@ export function Scenario({
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[11px] font-mono text-zinc-400">{n}</div>
+          <div className="text-[11px] font-mono text-zinc-500">{n}</div>
           <h3 className="font-medium leading-snug">{title}</h3>
         </div>
         <label className="flex items-center gap-1.5 text-xs text-zinc-500 shrink-0 select-none">
@@ -174,6 +174,8 @@ export type SheetProps = DialogProps & {
   contentProps?: React.ComponentProps<typeof Drawer.Content>;
   /** Shows Drawer.Handle. Defaults to on for top and bottom drawers. */
   handle?: boolean;
+  /** Give scrollable content without controls a keyboard focus target. */
+  keyboardScroll?: boolean;
   overlay?: boolean;
   /** Renders Overlay and Content inside Drawer.Portal, the v1 way. */
   portal?: boolean;
@@ -189,6 +191,7 @@ export function Sheet({
   className,
   contentProps,
   handle,
+  keyboardScroll = React.isValidElement(children) && children.type === Filler,
   overlay = true,
   portal = true,
   nested = false,
@@ -219,7 +222,12 @@ export function Sheet({
               <Drawer.Description className="text-sm text-zinc-500 mt-1">{description}</Drawer.Description>
             ) : null}
           </div>
-          <div className="px-5 pb-6 overflow-y-auto min-h-0 flex-1">{children}</div>
+          <div
+            className="px-5 pb-6 overflow-y-auto min-h-0 flex-1"
+            {...(keyboardScroll && { tabIndex: 0, role: 'region', 'aria-label': title })}
+          >
+            {children}
+          </div>
         </div>
       </Drawer.Content>
     </>
@@ -264,7 +272,7 @@ export function Filler({ paragraphs = 6 }: { paragraphs?: number }) {
     <div className="space-y-3 text-sm text-zinc-600 leading-relaxed">
       {Array.from({ length: paragraphs }, (_, index) => (
         <p key={index}>
-          <span className="font-mono text-zinc-400 mr-2">{index + 1}</span>
+          <span className="font-mono text-zinc-500 mr-2">{index + 1}</span>
           {sentences[index % sentences.length]} {sentences[(index + 2) % sentences.length]}
         </p>
       ))}

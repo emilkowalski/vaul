@@ -1,0 +1,34 @@
+{
+  "name": "@vaul/core",
+  "version": "2.0.0-beta.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "sideEffects": [
+    "**/*.css",
+    "./dist/chunk-*.js"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "type-check": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.25"
+  },
+  "license": "MIT",
+  "description": "Shared Vaul drawer behavior and DOM bindings.",
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "rollup": "4.70.2",
+    "rollup-plugin-dts": "6.5.1"
+  }
+}

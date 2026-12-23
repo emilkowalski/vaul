@@ -47,7 +47,34 @@ test.describe('Accessibility', () => {
   // Rules about the test pages' own markup, not the drawer.
   const pageRules = ['color-contrast', 'region', 'landmark-one-main', 'page-has-heading-one', 'heading-order'];
 
-  for (const path of ['/without-scaled-background', '/with-snap-points', '/shadcn', '/callbacks']) {
+  test('playground instructions and scenario numbers have sufficient contrast', async ({ page }) => {
+    await page.goto('/playground');
+    const result = await new AxeBuilder({ page }).include('main').withRules(['color-contrast']).analyze();
+    expect(result.violations.flatMap((violation) => violation.nodes.map((node) => node.target))).toEqual([]);
+  });
+
+  for (const path of ['/default-open', '/controlled', '/different-directions']) {
+    test(`each drawer on ${path} has one working Close button`, async ({ page }) => {
+      await page.goto(path);
+      const dialog = page.getByRole('dialog');
+      const close = async () => {
+        await waitForRest(dialog);
+        const button = dialog.getByRole('button', { name: 'Close', exact: true });
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await button.click();
+        await expect(page.locator('[data-vaul-drawer]')).toHaveCount(0);
+      };
+      if (path === '/default-open') await close();
+      const triggers = page.getByTestId(/trigger$/);
+      await expect(triggers.first()).toBeVisible();
+      for (const trigger of await triggers.all()) {
+        await trigger.click();
+        await close();
+      }
+    });
+  }
+
+  for (const path of ['/without-scaled-background', '/with-snap-points', '/shadcn', '/callbacks', '/third-party']) {
     test(`an open drawer on ${path} has no axe violations`, async ({ page }) => {
       await page.goto(path);
       const trigger = path === '/shadcn' ? 'trigger-bottom' : 'trigger';
@@ -64,6 +91,45 @@ test.describe('Accessibility', () => {
     const dialog = page.getByRole('dialog', { name: 'Move Goal' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAccessibleDescription('Set your daily activity goal.');
+  });
+
+  for (const [section, example, title, region, key, axis] of [
+    ['basics', 'Long scrollable content', 'Long content', 'Long content', 'PageDown', 'scrollTop'],
+    ['stress', 'Heavy content', '500 rows', '500 rows', 'PageDown', 'scrollTop'],
+    ['gestures', 'Horizontal scrolling inside', 'Carousel', 'Cards', 'ArrowRight', 'scrollLeft'],
+  ] as const) {
+    test(`keyboard users can scroll ${example} without moving the page`, async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', 'WebKit requires a system preference to tab to all controls');
+      await page.goto(`/playground#${section}`);
+      const card = page.locator(`#${section} div.rounded-xl`).filter({ hasText: example });
+      await card.getByRole('button', { name: 'Open' }).click();
+      const dialog = page.getByRole('dialog', { name: title });
+      await waitForRest(dialog);
+      const area = dialog.getByRole('region', { name: region });
+      const before = await page.evaluate(() => [scrollX, scrollY]);
+      await page.keyboard.press('Tab');
+      await expect(area).toBeFocused();
+      await page.keyboard.press(key);
+      await expect.poll(() => area.evaluate((el, prop) => el[prop], axis)).toBeGreaterThan(0);
+      expect(await page.evaluate(() => [scrollX, scrollY])).toEqual(before);
+    });
+  }
+
+  test('the floating chat button works in its demo and leaves other controls accessible', async ({ page }) => {
+    await page.goto('/playground#layers');
+    const card = page.locator('#layers div.rounded-xl').filter({ hasText: 'Floating chat button' });
+    await card.getByRole('button', { name: 'Open' }).click();
+    const chat = page.locator('#chat-bubble');
+    await chat.click();
+    await expect(chat).toHaveText('Chat (1)');
+    const order = page.getByRole('dialog', { name: 'Order details' });
+    await expect(order).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(order).toBeHidden();
+    const trap = page.locator('#modality div.rounded-xl').filter({ hasText: 'Trap focus only' });
+    await trap.getByRole('button', { name: 'Open' }).click();
+    await expect(chat).toBeHidden();
+    await page.getByRole('button', { name: 'One', exact: true }).click();
   });
 });
 

@@ -110,6 +110,14 @@ test.describe('Directions', () => {
             const release: { easing?: string; samples?: number } = {};
             const sample = () => {
               if (!node.isConnected || !node.getClientRects().length) return;
+              // Exercise a missed frame during the top drawer's release. The
+              // first paint must still see a playing spring after a slow commit.
+              if (!frames.length && !horizontal && sign < 0) {
+                const until = performance.now() + 32;
+                while (performance.now() < until) {
+                  /* simulate synchronous work in a touchend listener */
+                }
+              }
               const box = node.getBoundingClientRect();
               const remaining = horizontal
                 ? sign < 0
@@ -201,3 +209,20 @@ test('a side swipe restores the trigger and releases offscreen playground contro
     .click();
   await expect(page.getByRole('dialog', { name: 'Default drawer' })).toBeVisible();
 });
+
+for (const side of ['left', 'right'] as const) {
+  test(`a native ${side} drawer keeps its side in a right-to-left page`, async ({ page }) => {
+    await page.goto('/different-directions?native');
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => (document.documentElement.dir = 'rtl'));
+    await page
+      .getByTestId('trigger')
+      .nth(directions.find(({ name }) => name === side)!.index)
+      .click();
+    const content = page.locator(`[data-vaul-drawer-direction="${side}"][data-open]`).last();
+    await waitForRest(content);
+    const box = (await content.boundingBox())!;
+    const gap = side === 'left' ? box.x : page.viewportSize()!.width - (box.x + box.width);
+    expect(Math.abs(gap)).toBeLessThan(1);
+  });
+}

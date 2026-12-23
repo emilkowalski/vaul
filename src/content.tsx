@@ -5,22 +5,17 @@ import {
   type DrawerContentState,
 } from '@ui-sdk/react/drawer';
 import { NESTED_DISPLACEMENT } from './constants';
-import { adoptDrawerStyles, frameToContainer, keepInsets, wantsContainerBox } from './container-frame';
+import { adoptDrawerStyles, attachContainer, attachInsets } from './container-frame';
 import { ParentsContext, PortalContext, useDrawerContext } from './context';
 import { useDismissCallbacks } from './dismiss';
-import { boxOf, viewportOf } from './dom';
+import { viewportOf } from './dom';
 import { retainDragGate } from './drag-gate';
-import { useDragCallbacks, type DragCallbacks } from './drag-callbacks';
-import { useFocus } from './focus';
-import { capHeight, followKeyboard } from './keyboard';
+import { useDragCallbacks } from './drag-callbacks';
+import { revealFocus, useFocus } from './focus';
+import { capHeight, watchFields } from './fields';
 import { nativeScroll } from './lazy';
-import {
-  alignRelease,
-  captureInterruptedEntry,
-  expectExit,
-  mixTranslate,
-  retainSpringKeyframes,
-} from './spring-keyframes';
+import { followSettle, holdParentStack, startExit } from './stack';
+import { mixTranslate, retainSpringKeyframes } from './spring-keyframes';
 import type { FocusOutsideEvent, PointerDownOutsideEvent } from './types';
 import {
   asChildProps,
@@ -61,17 +56,24 @@ const springContent = (el: HTMLElement | null) => {
   if (el) return retainSpringKeyframes(el, 'translate', mixTranslate(el));
 };
 
-/**
- * `Drawer.Content` hands UI SDK its options and stays light, since a page can hold many closed
- * drawers. What the open drawer needs is in `ContentElement`, which UI SDK renders only while the
- * drawer is on screen (or kept mounted).
- */
-export function Content({
+type ContentWithRef = ContentProps & { ref?: React.Ref<HTMLDivElement> };
+
+/** A page may render one drawer per row. Defer the content's subscriptions
+ * and focus effects until it is visible, unless its owner keeps it mounted. */
+export function Content(props: ContentWithRef) {
+  const { present } = useDrawerContext('Content');
+  const portal = React.useContext(PortalContext);
+  const keepMounted = props.keepMounted ?? (!!props.forceMount || portal.forceMount);
+  if (!present && !keepMounted) return null;
+  return <MountedContent {...props} keepMounted={keepMounted} />;
+}
+
+function MountedContent({
   asChild,
   children,
   style,
-  forceMount,
-  keepMounted,
+  forceMount: _forceMount,
+  keepMounted: staysMounted = false,
   initialFocus,
   finalFocus,
   onOpenAutoFocus,
@@ -82,7 +84,7 @@ export function Content({
   onInteractOutside,
   ref,
   ...props
-}: ContentProps & { ref?: React.Ref<HTMLDivElement> }) {
+}: ContentWithRef) {
   const {
     direction,
     snapPoints,
@@ -95,7 +97,6 @@ export function Content({
     dismissible,
     sideways,
   } = useDrawerContext('Content');
-  const portal = React.useContext(PortalContext);
   const parents = React.useContext(ParentsContext);
   const contentRef = React.useRef<HTMLDivElement>(null);
   // With a sideways drawer, UI SDK's sheet is the element around the content that turns it.
@@ -117,7 +118,6 @@ export function Content({
     onCloseAutoFocus,
   });
 
-  const staysMounted = keepMounted ?? (!!forceMount || portal.forceMount);
   const render = renderWith('div', element, stateAttribute, slotOf(props));
   return (
     <DrawerContent
@@ -143,9 +143,7 @@ export function Content({
           forwardedRef={ref}
           contentRef={contentRef}
           axisRef={axisRef}
-          trackContent={focus.trackContent}
           inlineStyle={style}
-          retained={staysMounted}
         />
       )}
     >
@@ -164,10 +162,7 @@ type ContentElementProps = {
   forwardedRef: React.Ref<HTMLDivElement> | undefined;
   contentRef: React.RefObject<HTMLDivElement | null>;
   axisRef: React.RefObject<HTMLDivElement | null>;
-  trackContent: (el: HTMLElement | null) => void;
   inlineStyle: React.CSSProperties | undefined;
-  /** Whether the content stays mounted while closed. */
-  retained: boolean;
 };
 
 /**
@@ -175,34 +170,36 @@ type ContentElementProps = {
  * insets it keeps, its container, the stack of drawers it's part of, and how it lets go.
  * The order of the effects matters; each says what it has to come after.
  */
-function ContentElement({
-  part,
-  state,
-  render,
-  forwardedRef,
-  contentRef,
-  axisRef,
-  trackContent,
-  inlineStyle,
-  retained,
-}: ContentElementProps) {
-  const { direction, handleOnly, container, dismissHandlers, drag, open, overlayRef, modal, dismissible, sideways } =
-    useDrawerContext('Content');
+function ContentElement({ part, state, render, forwardedRef, contentRef, axisRef, inlineStyle }: ContentElementProps) {
+  const {
+    direction,
+    handleOnly,
+    container,
+    dismissHandlers,
+    drag,
+    open,
+    present,
+    overlayRef,
+    modal,
+    dismissible,
+    sideways,
+    controller,
+    snapPoints,
+    flickProjection,
+    customPhysics,
+  } = useDrawerContext('Content');
   const parents = React.useContext(ParentsContext);
   // Effects follow the element in state, since it can be replaced, as with `asChild`.
-  const [contentElement, setContentElement] = React.useState<HTMLDivElement | null>(null);
+  const [node, setContentElement] = React.useState<HTMLDivElement | null>(null);
+  // A retained form keeps its DOM and input state. Its measurements and
+  // window listeners only need to live through the end of the exit.
+  const contentElement = present ? node : null;
   // Stable, so a callback ref isn't detached and reattached on every render. Vaul's come before UI
   // SDK's, which starts the opening animation as it binds.
   const ownRef = React.useMemo(
     () =>
-      composeRefs<HTMLDivElement>(
-        forwardedRef,
-        contentRef,
-        setContentElement,
-        trackContent,
-        sideways ? undefined : springContent,
-      ),
-    [forwardedRef, contentRef, trackContent, sideways],
+      composeRefs<HTMLDivElement>(forwardedRef, contentRef, setContentElement, sideways ? undefined : springContent),
+    [forwardedRef, contentRef, sideways],
   );
   const axisOwnRef = React.useMemo(() => composeRefs<HTMLDivElement>(axisRef, springContent), [axisRef]);
   const outerRef = React.useMemo(
@@ -226,10 +223,31 @@ function ContentElement({
     return () => observer.disconnect();
   }, [sideways, contentElement, sheet]);
 
-  React.useEffect(retainDragGate, []);
+  React.useEffect(() => (present ? retainDragGate() : undefined), [present]);
   useHandleOnly(contentElement, handleOnly);
   useDismissCallbacks(contentElement, open, dismissHandlers);
-  useDragCallbacks(contentElement, drag, !!drag.current.onDrag || !!drag.current.onRelease);
+  const largest = snapPoints?.[snapPoints.length - 1];
+  useIsomorphicLayoutEffect(() => {
+    if (!contentElement || !open || !controller || largest === undefined) return;
+    return revealFocus(contentElement, controller, largest);
+  }, [contentElement, open, controller, largest]);
+
+  // UI SDK recreates its driver in a microtask after applying option changes.
+  // Subscribe to the actual driver, including changes while the sheet stays mounted.
+  const driver = React.useSyncExternalStore(
+    React.useCallback(
+      (change) => {
+        if (!sheet) return () => {};
+        const observer = new MutationObserver(change);
+        observer.observe(sheet, { attributes: true, attributeFilter: ['data-driver'] });
+        return () => observer.disconnect();
+      },
+      [sheet],
+    ),
+    () => sheet?.dataset.driver,
+    () => undefined,
+  );
+  useDragCallbacks(contentElement, drag, driver);
 
   // Inside a shadow root, the drawer needs Vaul's and UI SDK's styles copied in first.
   useIsomorphicLayoutEffect(() => {
@@ -239,65 +257,29 @@ function ContentElement({
 
   // Framed before insets are measured, so a percentage inset resolves against the container.
   useIsomorphicLayoutEffect(() => {
-    const box = boxOf(container);
-    if (!(box instanceof HTMLElement) || !contentElement) return;
-    const framesContent = wantsContainerBox(contentElement);
-    return frameToContainer(box, () => {
-      const overlay = overlayRef.current;
-      return [
-        framesContent ? viewportOf(contentElement) ?? contentElement.parentElement : null,
-        overlay && (overlay.hasAttribute('data-vaul-framed') || wantsContainerBox(overlay)) ? overlay : null,
-      ];
-    });
+    if (contentElement) return attachContainer(contentElement, container, overlayRef);
   }, [container, contentElement, overlayRef]);
 
-  // Only the front drawer should drive the stack. Between its entrance spring and its scroll
-  // timeline, an older drawer's timeline can otherwise win for one frame.
   useIsomorphicLayoutEffect(() => {
-    if (!open || parents.length < 2) return;
-    const restore: Array<() => void> = [];
-    for (const { current } of parents.slice(1)) {
-      if (!current) continue;
-      for (const animation of current.getAnimations?.() ?? []) {
-        const source = (animation.timeline as { source?: Element } | null)?.source;
-        if (!source || !parents.some((parent) => parent.current?.parentElement === source)) continue;
-        const effect = animation.effect as KeyframeEffect | null;
-        if (effect?.target !== current || effect.getKeyframes()[0]?.['--drawer-stack'] === undefined) continue;
-        // Detaching a live scroll timeline's target can crash WebKit when
-        // another sheet starts animating the same ancestor.
-        const frames = effect.getKeyframes();
-        effect.setKeyframes([]);
-        restore.push(() => effect.setKeyframes(frames));
-      }
-    }
-    return () => restore.forEach((reset) => reset());
+    if (open) return holdParentStack(parents);
   }, [open, parents]);
 
   // Snap points and cancelled swipes don't run the close effect. Check
   // once when the SDK drops data-dragging, before the next paint.
   useIsomorphicLayoutEffect(() => {
     if (!contentElement || !open) return;
-    const observer = new MutationObserver(() => {
-      if (contentElement.dataset.driver !== 'pointer' || contentElement.hasAttribute('data-dragging')) return;
-      alignRelease(contentElement, overlayRef.current, contentElement.getAnimations(), parents, 'settle');
-    });
-    observer.observe(contentElement, { attributes: true, attributeFilter: ['data-dragging'] });
-    return () => observer.disconnect();
+    return followSettle(contentElement, overlayRef, parents);
   }, [open, contentElement, overlayRef, parents]);
 
   // Runs before UI SDK hears of the close, which happens in the root's own layout effect.
   useIsomorphicLayoutEffect(() => {
     if (!sheet || open) return;
-    holdExit(sheet, overlayRef.current, parents, drag.current.swipeExit);
-    drag.current.swipeExit = undefined;
-    // The drawers below step forward again. UI SDK does this itself, except when native scrolling
-    // swiped the drawer away: its scroll drives them there, and once it's gone they'd jump back.
-    parents.forEach(({ current }, depth) => current?.style.setProperty('--drawer-stack', String(depth)));
-  }, [sheet, open, parents, drag, overlayRef]);
+    startExit(sheet, overlayRef, parents, drag, customPhysics);
+  }, [sheet, open, parents, drag, overlayRef, customPhysics]);
 
   // In a layout effect, so it's cleaned up as the exit starts.
   useIsomorphicLayoutEffect(() => {
-    if (contentElement && open) return followKeyboard(contentElement, direction, modal === true);
+    if (contentElement && open) return watchFields(contentElement, direction, modal === true);
   }, [contentElement, open, direction, modal]);
 
   useIsomorphicLayoutEffect(() => {
@@ -305,68 +287,38 @@ function ContentElement({
   }, [contentElement, direction]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!contentElement || !open || contentElement.dataset.driver !== 'scroll-snap') return;
-    return nativeScroll.use((native) => {
-      const stops = [
-        native.guardOutsideDrag(contentElement),
-        native.endAtOpen(contentElement),
-        // Explicitly non-dismissible drawers keep the browser's elastic overscroll; see style.css.
-        dismissible ? native.stretchPastOpen(contentElement) : null,
-        native.catchInPlace(contentElement),
-        dismissible ? native.closeOutOfSight(contentElement) : null,
-      ];
-      return () => stops.forEach((stop) => stop?.());
-    });
-  }, [contentElement, open, direction, dismissible, drag]);
+    if (!contentElement || !flickProjection || driver !== 'scroll-snap') return;
+    return nativeScroll.use((native) => native.skipStopsOnFlick(contentElement, flickProjection));
+  }, [contentElement, flickProjection, driver]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!contentElement || !open || driver !== 'scroll-snap') return;
+    return nativeScroll.use((native) => native.attachNativeScroll(contentElement, dismissible));
+  }, [contentElement, open, direction, dismissible, driver]);
 
   // Its viewport stays until the exit is over. A swipe that starts on it would scroll the drawer
   // below out of sight without that drawer hearing of a finger, and so without closing it.
   useIsomorphicLayoutEffect(() => {
-    if (!contentElement || open || contentElement.dataset.driver !== 'scroll-snap') return;
+    if (!contentElement || open || driver !== 'scroll-snap') return;
     const host = viewportOf(contentElement);
     if (!host) return;
     host.style.pointerEvents = 'none';
     return () => {
       host.style.pointerEvents = 'auto';
     };
-  }, [contentElement, open]);
+  }, [contentElement, open, driver]);
 
   const inlineStyleRef = React.useRef(inlineStyle);
   inlineStyleRef.current = inlineStyle;
-  // Only a retained drawer needs measuring again when reopened. Recreating the
-  // measurement clone at release forces layout on the first frame of the exit.
-  const retainedOpen = retained && open;
   // A floating drawer keeps its offsets from the screen's edges, as in v1.
   useIsomorphicLayoutEffect(() => {
-    if (!contentElement) return;
-    let restore = keepInsets(contentElement, direction, inlineStyleRef.current);
-    if (!restore) return;
-    // Measured again on resize, for responsive offsets like `md:right-8`.
-    let frame = 0;
-    const onResize = () => {
-      cancelAnimationFrame(frame);
-      if (contentElement.parentElement?.hasAttribute('data-vaul-keyboard-frame')) return;
-      frame = requestAnimationFrame(() => {
-        restore?.();
-        restore = keepInsets(contentElement, direction, inlineStyleRef.current);
-      });
-    };
-    window.addEventListener('resize', onResize);
-    // And when a container resizes, for percentages of it.
-    const box = boxOf(container);
-    const observer =
-      box instanceof HTMLElement && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
-    if (box instanceof HTMLElement) observer?.observe(box);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      observer?.disconnect();
-      cancelAnimationFrame(frame);
-      restore?.();
-    };
-  }, [contentElement, direction, retainedOpen, container]);
+    if (contentElement) return attachInsets(contentElement, direction, container, () => inlineStyleRef.current);
+  }, [contentElement, direction, container]);
 
   // How much smaller a drawer gets per drawer stacked above it, as in v1. The app's own style wins.
-  const crossSize = useWindowDimension(direction === 'left' || direction === 'right' ? 'height' : 'width');
+  const crossSize = useWindowDimension(
+    !present ? null : direction === 'left' || direction === 'right' ? 'height' : 'width',
+  );
   const style = {
     '--vaul-nested-scale-step': crossSize ? NESTED_DISPLACEMENT / crossSize : 0,
     ...part.style,
@@ -380,26 +332,6 @@ function ContentElement({
       </div>
     </div>
   );
-}
-
-function holdExit(
-  content: HTMLElement,
-  overlay: HTMLElement | null,
-  parents: React.ContextType<typeof ParentsContext>,
-  swipe?: DragCallbacks['swipeExit'],
-) {
-  const animations = content.getAnimations?.() ?? [];
-  if (swipe && alignRelease(content, overlay, animations, parents, swipe)) return;
-  if (!swipe) expectExit(content);
-  captureInterruptedEntry(content, animations);
-  // Native exits may already be running when UI SDK starts waiting for animations.
-  const left = animations.map(({ effect, playState }) => {
-    const timing = effect?.getComputedTiming();
-    const end = Number(timing?.endTime);
-    return playState === 'running' && Number.isFinite(end) ? end - Number(timing?.localTime ?? 0) : 0;
-  });
-  const duration = Math.max(0, ...left);
-  if (duration > 0) content.animate(null, { duration });
 }
 
 /** With `handleOnly`, only presses that start on the handle can drag. See `drag-gate.ts`. */

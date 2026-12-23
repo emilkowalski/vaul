@@ -47,7 +47,7 @@ test('resizing while open keeps animations inside the drawer running', async ({ 
   expect(Math.round(viewport.height - 40 - (box.y + box.height))).toBe(16);
 });
 
-test('autoFocus skips hidden fields', async ({ page }) => {
+test('autoFocus skips hidden fields and inert subtrees', async ({ page }) => {
   await openDrawer(page, 'autofocus-trigger', 'autofocus-content');
   await expect(page.getByTestId('autofocus-visible')).toBeFocused();
 });

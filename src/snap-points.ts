@@ -1,4 +1,4 @@
-import type { SnapPoint } from './types';
+import type { SnapPoint } from './core-types';
 
 /**
  * Translating between v1's snap points and UI SDK's. v1 read a unitless string like `'200'` as

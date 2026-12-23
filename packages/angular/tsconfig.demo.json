@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "./dist/compiled",
+    "declaration": false
+  },
+  "angularCompilerOptions": {
+    "compilationMode": "full"
+  },
+  "files": ["demo/index.ts"]
+}

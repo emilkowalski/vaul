@@ -37,12 +37,22 @@ if (!args.includes('--no-build')) {
 
 // A server left on the port, like one from an interrupted run, would be measured instead.
 const base = `http://localhost:${PORT}`;
-if (await fetch(base, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) {
+if (
+  await fetch(base, { signal: AbortSignal.timeout(2000) }).then(
+    () => true,
+    () => false,
+  )
+) {
   throw new Error(`Something is already serving on port ${PORT}. Stop it, or pass --port.`);
 }
 
 // Run next in its own process group so the whole tree (pnpm, next, next-server) can be stopped at the end.
-const server = spawn('pnpm', ['exec', 'next', 'start', '-p', String(PORT)], { cwd: app, env, stdio: 'ignore', detached: true });
+const server = spawn('pnpm', ['exec', 'next', 'start', '-p', String(PORT)], {
+  cwd: app,
+  env,
+  stdio: 'ignore',
+  detached: true,
+});
 const stopServer = () => {
   try {
     process.kill(-server.pid, 'SIGTERM');
@@ -66,20 +76,23 @@ const RECORDER = () => {
   const bench = {
     frames: [],
     longTasks: 0,
-    recording: false,
+    frame: null,
     start() {
       this.frames = [];
       this.longTasks = 0;
-      this.recording = true;
+      observer.takeRecords();
       const loop = (time) => {
-        if (!this.recording) return;
         this.frames.push(time);
-        requestAnimationFrame(loop);
+        this.frame = requestAnimationFrame(loop);
       };
-      requestAnimationFrame(loop);
+      this.frame = requestAnimationFrame(loop);
     },
     stop() {
-      this.recording = false;
+      // Another measurement can start before the next paint. Leaving a callback queued
+      // would record that paint twice, and once more per subsequent measurement.
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+      this.longTasks += observer.takeRecords().length;
       const gaps = this.frames.slice(1).map((time, index) => time - this.frames[index]);
       return {
         frames: gaps.length,
@@ -90,9 +103,10 @@ const RECORDER = () => {
       };
     },
   };
-  new PerformanceObserver((list) => {
-    if (bench.recording) bench.longTasks += list.getEntries().length;
-  }).observe({ type: 'longtask', buffered: false });
+  const observer = new PerformanceObserver((list) => {
+    if (bench.frame !== null) bench.longTasks += list.getEntries().length;
+  });
+  observer.observe({ type: 'longtask', buffered: false });
   window.__bench = bench;
 };
 
@@ -171,16 +185,50 @@ async function open(page, cdp, tap) {
     await page.waitForFunction(() => window.__opened !== null);
     const firstMotion = await page.evaluate(() => Math.round(window.__opened - window.__pressed));
     await settle(page);
+    const driver = await page.getByTestId('content').getAttribute('data-driver');
+    const expected = tap ? 'scroll-snap' : 'pointer';
+    if (driver !== expected) throw new Error(`Expected ${expected} driver, got ${driver}`);
     return { firstMotion };
   });
 }
 
-async function closeWithEscape(page, cdp) {
+// A locator polls for detachment with increasing delays. On the heavy page
+// that counted up to another half second of the app's clock after a close.
+// Timestamp release and removal on the page, then allow two paints as usual.
+async function measureClose(page, cdp, event, action, allowMiss = false) {
+  await page.evaluate((event) => {
+    const content = document.querySelector('[data-testid="content"]');
+    window.__bench.closed = new Promise((resolve) => {
+      let released;
+      const release = (e) => {
+        released = e.timeStamp;
+      };
+      const finish = (value) => {
+        clearTimeout(timeout);
+        observer.disconnect();
+        window.removeEventListener(event, release, true);
+        resolve(value);
+      };
+      const observer = new MutationObserver(() => {
+        if (!content.isConnected) finish(Math.round(performance.now() - released));
+      });
+      const timeout = setTimeout(() => finish(null), 5000);
+      window.addEventListener(event, release, { capture: true, once: true, passive: true });
+      observer.observe(content.parentElement.parentElement, { childList: true, subtree: true });
+    });
+  }, event);
   return measure(page, cdp, async () => {
-    await page.keyboard.press('Escape');
-    await page.getByTestId('content').waitFor({ state: 'detached' });
+    await action();
+    const releaseToDetach = await page.evaluate(() => window.__bench.closed);
+    if (releaseToDetach === null && allowMiss) return { closed: 0, releaseToDetach: null };
+    if (!Number.isFinite(releaseToDetach)) throw new Error(`Missing release or detachment for ${event}`);
     await settle(page);
+    return { ...(allowMiss && { closed: 1 }), releaseToDetach };
   });
+}
+
+async function closeWithEscape(page, cdp) {
+  return measureClose(page, cdp, 'keydown', () => page.keyboard.press('Escape'));
 }
 
 /** Real mouse input through the DevTools protocol, one move per 16ms like a 60Hz pointer. */
@@ -218,17 +266,8 @@ async function drag(page, cdp) {
 /** A flick down: 300px in about 100ms. Measured until the drawer is gone. */
 async function swipeClose(page, cdp) {
   const from = await handleCenter(page);
-  const result = await measure(page, cdp, async () => {
-    await mouseDrag(cdp, from, line(from, 300, 6));
-    // Under heavy load a flick can occasionally fall short and spring back. That's counted rather
-    // than failing the whole run, and the drawer is closed some other way, unmeasured, for the next run.
-    const closed = await page
-      .getByTestId('content')
-      .waitFor({ state: 'detached', timeout: 5_000 })
-      .then(() => 1, () => 0);
-    if (closed) await settle(page);
-    return { closed };
-  });
+  // A slow flick can fall short. Count misses and close outside the timed step.
+  const result = await measureClose(page, cdp, 'pointerup', () => mouseDrag(cdp, from, line(from, 300, 6)), true);
   if (!result.closed) {
     await page.keyboard.press('Escape');
     await page.getByTestId('content').waitFor({ state: 'detached' });
@@ -241,7 +280,7 @@ async function swipeClose(page, cdp) {
 async function touchSwipeClose(page, cdp) {
   const box = await page.getByTestId('handle').boundingBox();
   const from = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-  return measure(page, cdp, async () => {
+  return measureClose(page, cdp, 'touchend', async () => {
     const send = (type, y) =>
       cdp.send('Input.dispatchTouchEvent', {
         type,
@@ -254,8 +293,6 @@ async function touchSwipeClose(page, cdp) {
       await sleep(Math.max(0, 16 - (Date.now() - started)));
     }
     await send('touchEnd');
-    await page.getByTestId('content').waitFor({ state: 'detached', timeout: 10_000 });
-    await settle(page);
   });
 }
 
@@ -339,16 +376,19 @@ const scenarios = [
       return results;
     },
   })),
-  {
-    name: '300 closed drawers',
+  ...[false, true].map((retained) => ({
+    name: retained ? '100 retained drawers' : '300 closed drawers',
     async run() {
-      const { context, page, cdp } = await newPage(DESKTOP, '?closed=300');
-      const results = await closedDrawers(page, cdp, 300);
+      const count = retained ? 100 : 300;
+      const { context, page, cdp } = await newPage(DESKTOP, `?closed=${count}${retained ? '&retained' : ''}`);
+      const results = await closedDrawers(page, cdp, count);
+      const mounted = await page.locator('[data-vaul-drawer]').count();
+      if (mounted !== (retained ? count : 0)) throw new Error(`Unexpected mounted drawer count: ${mounted}`);
       results['open beside them'] = await open(page, cdp);
       await context.close();
       return results;
     },
-  },
+  })),
 ];
 
 const median = (values) => {
@@ -370,7 +410,8 @@ try {
     for (const step of Object.keys(runs[0])) {
       summary[step] = {};
       for (const key of Object.keys(runs[0][step])) {
-        summary[step][key] = median(runs.map((result) => result[step][key]));
+        const values = runs.map((result) => result[step][key]).filter(Number.isFinite);
+        summary[step][key] = values.length ? median(values) : null;
       }
     }
     all[scenario.name] = { summary, runs };

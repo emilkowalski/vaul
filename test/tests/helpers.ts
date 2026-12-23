@@ -43,6 +43,19 @@ export async function openDrawer(page: Page, trigger = 'trigger', content = 'con
   await waitForRest(page.getByTestId(content));
 }
 
+// Count even a spring that UI SDK cancels and replaces before the next paint.
+export function trackDrawerSprings(content: Locator) {
+  return content.evaluateHandle((node) => {
+    const starts: number[] = [];
+    const animate = node.animate;
+    node.animate = function (frames, options) {
+      if (frames && !Array.isArray(frames) && frames.translate) starts.push(performance.now());
+      return animate.call(this, frames, options);
+    };
+    return starts;
+  });
+}
+
 /** The drawer's current `translate` along an axis, in px. */
 export async function translateOf(locator: Locator, axis: 'x' | 'y' = 'y') {
   return locator.evaluate((el, axis) => {

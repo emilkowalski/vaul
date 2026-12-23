@@ -1,0 +1,41 @@
+{
+  "name": "@vaul/svelte",
+  "version": "2.0.0-beta.0",
+  "description": "Drawer components for Svelte 5.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist/lib"
+  ],
+  "svelte": "./dist/lib/index.js",
+  "types": "./dist/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "svelte": "./dist/lib/index.js",
+      "default": "./dist/lib/index.js"
+    }
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "scripts": {
+    "build": "svelte-package -o dist/lib",
+    "type-check": "svelte-check --tsconfig ./tsconfig.json",
+    "build:demo": "vite build"
+  },
+  "dependencies": {
+    "@vaul/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.29.0"
+  },
+  "devDependencies": {
+    "@sveltejs/package": "2.5.8",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.5"
+  }
+}

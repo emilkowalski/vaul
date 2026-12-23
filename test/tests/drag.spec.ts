@@ -153,6 +153,16 @@ test('a late touch sample does not skip the visible part of the exit', async ({ 
         while (performance.now() < until) {
           /* block one commit */
         }
+        // A focus handler can queue work that runs after the close commit
+        // but before the browser gets a chance to paint the release.
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            const end = performance.now() + 55;
+            while (performance.now() < end) {
+              /* simulate a long task */
+            }
+          });
+        });
       },
       { once: true },
     );

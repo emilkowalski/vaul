@@ -92,7 +92,9 @@ export default function Page() {
                   ></path>
                 </svg>
               </div>{' '}
-              <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              <Drawer.Title asChild>
+                <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              </Drawer.Title>
               <p className="text-sm mt-1 text-gray-600 mb-6">2 modules, 27 hours of video</p>
               <p className="text-gray-600">
                 The world of user interface design is an intricate landscape filled with hidden details and nuance. In

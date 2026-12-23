@@ -22,6 +22,29 @@ jobs:
       - run: pnpm build
       - run: pnpm check-package
 
+  frameworks:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:playground
+      - run: pnpm type-check:frameworks
+      - run: pnpm check:frameworks
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm test:frameworks --project=chromium --project=pixel --project=iphone --workers=2
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: framework-traces
+          path: test-results/
+          retention-days: 7
+
   e2e:
     timeout-minutes: 30
     runs-on: ubuntu-latest

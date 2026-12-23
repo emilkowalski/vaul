@@ -74,6 +74,7 @@ export default function Page() {
       data-vaul-drawer-wrapper=""
     >
       <select
+        aria-label="Drawer direction"
         value={direction}
         className="border-zinc-300 border-2 px-4 py-1 rounded-lg"
         onChange={(e) => setDirection(e.target.value as DrawerDirection)}

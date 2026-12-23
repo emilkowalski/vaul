@@ -102,7 +102,7 @@ test.describe('Scaled background', () => {
 
   for (const direction of ['top', 'left', 'right'] as const) {
     test(`scales the wrapper for a ${direction} drawer`, async ({ page }) => {
-      await page.locator('select').selectOption(direction);
+      await page.getByRole('combobox', { name: 'Drawer direction' }).selectOption(direction);
       await openDrawer(page);
       await waitForRest(page.locator('[data-vaul-drawer]'));
       const transform = await page
@@ -159,7 +159,10 @@ test('the scaled page follows each nested drawer and returns one level at a time
       await expect.poll(width).toBeCloseTo(parentWidth - 32, 0);
       await page.keyboard.press('Escape');
       await expect(drawers).toHaveCount(2);
-      await expect.poll(width).toBeCloseTo(parentWidth - 16, 0);
+      // The closing drawer's outlet clears its variables once it has gone, so look after that too.
+      await expect(page.locator('[data-vaul-drawer]:visible')).toHaveCount(2);
+      await page.waitForTimeout(100);
+      expect(await width()).toBeCloseTo(parentWidth - 16, 0);
     }
     if (i === 0 && (await child.getAttribute('data-driver')) === 'scroll-snap') {
       await child.evaluate((el) => {
@@ -264,4 +267,29 @@ test('a child at a partial snap point preserves the parent page scale', async ({
   await page.getByTestId('nested-close').dispatchEvent('click');
   await expect(child).toBeHidden();
   await expect.poll(width).toBeCloseTo(before, 0);
+});
+
+test('a scaled wrapper stays centered on resize and restores individual body styles', async ({ page }) => {
+  await page.goto('/with-scaled-background');
+  await page.evaluate(() => {
+    document.body.style.setProperty('background-color', 'tomato', 'important');
+    document.body.style.backgroundImage = 'linear-gradient(red, blue)';
+  });
+  await openDrawer(page);
+  await page.setViewportSize({ width: 650, height: 500 });
+  const wrapper = page.locator('[data-vaul-drawer-wrapper]');
+  await expect(wrapper).toHaveCSS('transform-origin', '325px 0px');
+  const box = (await wrapper.boundingBox())!;
+  expect(Math.abs(box.x - (650 - box.x - box.width))).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('content')).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(() => [
+        document.body.style.backgroundColor,
+        document.body.style.getPropertyPriority('background-color'),
+        document.body.style.backgroundImage,
+      ]),
+    )
+    .toEqual(['tomato', 'important', 'linear-gradient(red, blue)']);
 });

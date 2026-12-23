@@ -156,6 +156,14 @@ test('following a Next link from a modal releases scroll on the destination', as
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.scrollingElement!).overflowY))
     .not.toBe('hidden');
+  // Desktop WebKit can deliver a wheel event to the new page while its
+  // scrolling tree still has the old overflow lock. Let the unlock paint.
+  if (browserName === 'webkit' && !isMobile) {
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+  }
   if (browserName === 'webkit' && isMobile) await page.evaluate(() => window.scrollBy(0, innerHeight));
   else await page.mouse.wheel(0, page.viewportSize()!.height);
   await expect(page.getByText('content only visible after scroll')).toBeInViewport();

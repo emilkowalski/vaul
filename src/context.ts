@@ -1,10 +1,11 @@
 import * as React from 'react';
 import type { DismissHandlers } from './dismiss';
 import type { DragCallbacks } from './drag-callbacks';
-import type { Container, DrawerDirection, SnapPoint } from './types';
+import type { Container, DialogProps, DrawerDirection, SnapPoint } from './types';
 
 /** What `Drawer.Root` tells its parts. */
 export type DrawerContextValue = {
+  controller: DialogProps['controller'];
   direction: DrawerDirection;
   /**
    * A left or right drawer moved by native scrolling on iOS, which UI SDK only does for bottom
@@ -12,11 +13,16 @@ export type DrawerContextValue = {
    */
   sideways: boolean;
   snapPoints: SnapPoint[] | undefined;
+  /** How far to project a flick from the highest stop, in ms. Zero keeps normal snapping. */
+  flickProjection: number;
+  customPhysics: boolean;
   handleOnly: boolean;
   autoFocus: boolean;
   dismissible: boolean;
   modal: boolean | 'trap-focus';
   open: boolean;
+  /** Includes the exit animation, until the primitive reports completion. */
+  present: boolean;
   container: Container | null | undefined;
   /** The overlay element, which follows a `container` with the drawer. */
   overlayRef: React.RefObject<HTMLElement | null>;

@@ -1,0 +1,34 @@
+{
+  "name": "@vaul/web",
+  "version": "2.0.0-beta.0",
+  "description": "Vaul drawers as native Web Components.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": [
+    "./dist/index.js",
+    "**/*.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type-check": "tsc --noEmit",
+    "build:demo": "esbuild demo.ts --bundle --format=esm --target=es2020 --loader:.css=empty --outfile=dist/demo/index.js"
+  },
+  "dependencies": {
+    "@vaul/core": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

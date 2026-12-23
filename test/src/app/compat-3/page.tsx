@@ -220,13 +220,16 @@ export default function Page() {
         </Drawer.Portal>
       </Drawer.Root>
 
-      {/* autoFocus skips hidden fields. */}
+      {/* autoFocus skips hidden fields and inert subtrees. */}
       <Drawer.Root autoFocus>
         <Drawer.Trigger data-testid="autofocus-trigger">Autofocus</Drawer.Trigger>
         <Drawer.Portal>
           <Drawer.Content data-testid="autofocus-content" className="bg-white h-[40vh] p-4">
             <Drawer.Title>Autofocus</Drawer.Title>
             <button hidden>Hidden</button>
+            <div inert>
+              <button>Inactive</button>
+            </div>
             <input data-testid="autofocus-visible" aria-label="Visible" />
           </Drawer.Content>
         </Drawer.Portal>

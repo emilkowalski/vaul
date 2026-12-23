@@ -4,6 +4,7 @@
  * SDK's own sheet code, it's almost always there before anyone opens a drawer.
  */
 export function lazy<Module>(load: () => Promise<Module>) {
+  let scheduled = false;
   let loaded: Module | undefined;
   let loading: Promise<Module> | undefined;
   // A failed load, like a chunk gone after a deploy, is tried again the next time it's needed.
@@ -19,9 +20,13 @@ export function lazy<Module>(load: () => Promise<Module>) {
   return {
     /** Loads it once the browser is idle. */
     preload() {
-      if (loading || typeof window === 'undefined') return;
+      if (scheduled || loading || typeof window === 'undefined') return;
+      scheduled = true;
       const idle = window.requestIdleCallback ?? ((run: () => void) => setTimeout(run, 1));
-      idle(() => void get().catch(() => {}));
+      idle(() => {
+        scheduled = false;
+        void get().catch(() => {});
+      });
     },
     /**
      * Runs `attach` with the module, right away if it's loaded, otherwise once it is. Returns a
@@ -50,3 +55,6 @@ export const nativeScroll = lazy(() => import('./swipe-away'));
 
 /** What only an open drawer needs, to lift other libraries' popups above it. */
 export const foreignLayers = lazy(() => import('./foreign-layers'));
+
+/** Visual viewport, form scrolling and on-screen keyboard handling. */
+export const keyboard = lazy(() => import('./keyboard'));

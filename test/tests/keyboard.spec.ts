@@ -132,6 +132,25 @@ test.describe('Safari focus', () => {
     expect(Math.abs((await bio.boundingBox())!.y - field.y)).toBeLessThan(1);
   });
 
+  test('turning the phone with the keyboard open lays the form out again', async ({ page }) => {
+    const content = await open(page, 'A full form', '?native');
+    const bio = content.locator('textarea').first();
+    const area = bio.locator('xpath=ancestor::form/..');
+    await bio.tap();
+    await keyboard(page, 331);
+    await expect.poll(() => bottomOf(bio)).toBeLessThan(page.viewportSize()!.height - 331);
+    await page.setViewportSize({ width: 780, height: 390 });
+    await keyboard(page, 190);
+    // It fits the shorter drawer, with the field in view.
+    await expect.poll(async () => (await area.boundingBox())!.height).toBeLessThan(351);
+    await expect.poll(async () => (await bio.boundingBox())!.y).toBeLessThan(200);
+    await bio.blur();
+    await keyboard(page, 0);
+    await page.waitForTimeout(750);
+    await area.evaluate((node) => node.scrollTo({ top: node.scrollHeight, behavior: 'instant' }));
+    await expect.poll(() => bottomOf(area.locator('button').last())).toBeLessThanOrEqual(390);
+  });
+
   test('blur cancels a pending lift before hardware focus returns', async ({ page }) => {
     const content = await open(page, 'Input at the bottom', '?native');
     const field = content.locator('input');
@@ -1182,4 +1201,27 @@ test('outside tap after blur keeps the native exit mounted when its clock is a f
   expect(
     (await samples.jsonValue()).filter((y) => y > top + 1 && y < page.viewportSize()!.height).length,
   ).toBeGreaterThan(1);
+});
+
+test('a field added after opening can focus and resize the viewport in one task', async ({ page }) => {
+  // Start without fields. On Android this puts the keyboard module on the
+  // cold path. The first resize can arrive before it finishes loading.
+  await page.goto('/bench?rows=0');
+  await page.getByTestId('trigger').tap();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  const original = await bottomOf(content);
+  await content.evaluate((el, height) => {
+    const field = document.createElement('input');
+    field.style.cssText = 'height:44px;flex-shrink:0';
+    el.append(field);
+    field.focus({ preventScroll: true });
+    (window as unknown as { keyboard: (height: number) => void }).keyboard(height);
+  }, KEYBOARD);
+  const field = content.locator('input');
+  await expect(field).toBeFocused();
+  await expect.poll(() => bottomOf(field)).toBeLessThanOrEqual(page.viewportSize()!.height - KEYBOARD);
+  await field.evaluate((el) => el.blur());
+  await keyboard(page, 0);
+  await expect.poll(() => bottomOf(content)).toBeCloseTo(original, 0);
 });

@@ -1,0 +1,23 @@
+{
+  "name": "vaul-playground",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node serve.mjs",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@vaul/core": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vaul": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

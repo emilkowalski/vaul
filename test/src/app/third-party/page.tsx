@@ -32,7 +32,7 @@ export default function Page() {
             <Drawer.Title className="font-medium my-4">Third-party portals</Drawer.Title>
             <div data-testid="fruit-value">{fruit}</div>
             <Select.Root value={fruit} onValueChange={setFruit}>
-              <Select.Trigger data-testid="select-trigger" className="border rounded px-3 py-1">
+              <Select.Trigger aria-label="Fruit" data-testid="select-trigger" className="border rounded px-3 py-1">
                 <Select.Value />
               </Select.Trigger>
               <Select.Portal>
@@ -64,6 +64,7 @@ export default function Page() {
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Content
+                    aria-label="Click counter"
                     data-testid="popover-content"
                     sideOffset={4}
                     className="bg-white border rounded shadow-lg p-3 z-50"

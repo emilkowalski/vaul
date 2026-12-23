@@ -138,7 +138,7 @@ export default function Playground() {
           <Control />
           <Tuning />
           <Stress />
-          <p className="text-xs text-zinc-400 pb-24">
+          <p className="text-xs text-zinc-600 pb-24">
             The page is extra tall on purpose: scroll down before opening a drawer, and check the page is still there
             after it closes.
           </p>
@@ -379,7 +379,12 @@ function Gestures() {
         ]}
       >
         <Sheet trigger={<Open />} title="Carousel" className="h-[60%]">
-          <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory -mx-5 px-5 pb-2">
+          <div
+            role="region"
+            aria-label="Cards"
+            tabIndex={0}
+            className="flex gap-3 overflow-x-auto snap-x snap-mandatory -mx-5 px-5 pb-2"
+          >
             {Array.from({ length: 10 }, (_, index) => (
               <div
                 key={index}
@@ -462,7 +467,7 @@ function NoDrag() {
         data-vaul-no-drag={blocked ? '' : undefined}
         className={clsx(
           'h-40 rounded-xl grid place-items-center text-sm',
-          blocked ? 'bg-zinc-200 text-zinc-600' : 'bg-zinc-50 text-zinc-400',
+          blocked ? 'bg-zinc-200 text-zinc-600' : 'bg-zinc-50 text-zinc-600',
         )}
       >
         {blocked ? 'Signature area (no drag)' : 'Draggable now'}
@@ -539,7 +544,7 @@ function SnapPoints() {
           'Opens at 148px, with the page undimmed and still usable',
           'Drag up slowly: settles on 355px, then full height',
           'A hard flick up from the bottom one skips straight to full',
-          'From full height, a flick down settles on the stop below on a phone (native scrolling) and closes with a mouse',
+          'From full height, flick down fast to close in one gesture. Drag more slowly to land at a lower stop.',
           'Only the full height dims the page',
           'Drag down from 148px closes',
         ]}
@@ -641,6 +646,8 @@ function SnapDemo({
     <Sheet
       {...logged}
       {...props}
+      // Keep native scrolling with the release logger. Sequential snapping needs the pointer driver.
+      driver={props.snapToSequentialPoint ? 'pointer' : 'auto'}
       trigger={<Open>Open ({snapPoints.map(String).join(', ')})</Open>}
       title="Snap points"
       description={`At ${JSON.stringify(snap)}`}
@@ -674,7 +681,7 @@ function ScrollableSnap() {
           <div className="flex flex-col max-h-full" style={{ height: typeof snap === 'string' ? snap : '100%' }}>
             <Drawer.Handle className="my-3 shrink-0" />
             <Drawer.Title className="px-5 pb-3 font-semibold">Saved places</Drawer.Title>
-            <ol className="min-h-0 flex-1 overflow-y-auto px-5" aria-label="Places">
+            <ol className="min-h-0 flex-1 overflow-y-auto px-5" aria-label="Places" tabIndex={0}>
               {Array.from({ length: 50 }, (_, i) => (
                 <li className="border-t py-3" key={i}>
                   Place {i + 1}
@@ -842,7 +849,7 @@ function Forms() {
       >
         <Sheet trigger={<Open />} title="Leave a comment">
           <Filler paragraphs={1} />
-          <input className={clsx(inputClass, 'w-full mt-4')} placeholder="Write something…" />
+          <input aria-label="Comment" className={clsx(inputClass, 'w-full mt-4')} placeholder="Write something…" />
         </Sheet>
       </Scenario>
 
@@ -902,7 +909,7 @@ function Forms() {
         ]}
       >
         <Sheet trigger={<Open />} title="Search" autoFocus>
-          <input className={clsx(inputClass, 'w-full')} placeholder="Search…" type="search" />
+          <input aria-label="Search" className={clsx(inputClass, 'w-full')} placeholder="Search…" type="search" />
         </Sheet>
       </Scenario>
 
@@ -927,7 +934,11 @@ function Forms() {
             <Drawer.Content className="fixed bottom-0 inset-x-0 bg-white rounded-t-[10px] p-5 outline-none">
               <Drawer.Handle className="mb-4" />
               <Drawer.Title className="font-semibold mb-3">Draft</Drawer.Title>
-              <textarea className={clsx(inputClass, 'w-full h-28 py-2')} placeholder="Type, close, reopen" />
+              <textarea
+                aria-label="Draft"
+                className={clsx(inputClass, 'w-full h-28 py-2')}
+                placeholder="Type, close, reopen"
+              />
             </Drawer.Content>
           </Drawer.Portal>
         </Drawer.Root>
@@ -947,7 +958,7 @@ function FormWrapped() {
       className="flex gap-2 items-center"
     >
       <Sheet trigger={<Open />} title="Inside a form">
-        <input className={clsx(inputClass, 'w-full')} placeholder="Press Enter here" />
+        <input aria-label="Message" className={clsx(inputClass, 'w-full')} placeholder="Press Enter here" />
       </Sheet>
       <span className="text-sm text-zinc-500">Outer submits: {submits}</span>
     </form>
@@ -1006,7 +1017,7 @@ function Layers() {
         title="Floating chat button"
         tags={['Touch', 'Mouse']}
         checks={[
-          'The black “Chat” bubble (data-vaul-elevate) shows above every open drawer and stays tappable',
+          'The black “Chat” bubble (data-vaul-elevate) stays tappable above the drawer',
           'Tapping it doesn’t close the drawer',
         ]}
       >
@@ -1020,7 +1031,7 @@ function FruitSelect() {
   const [value, setValue] = React.useState('apple');
   return (
     <Select.Root value={value} onValueChange={setValue}>
-      <Select.Trigger className={clsx(inputClass, 'inline-flex items-center justify-between w-48')}>
+      <Select.Trigger aria-label="Fruit" className={clsx(inputClass, 'inline-flex items-center justify-between w-48')}>
         <Select.Value />
         <Select.Icon>▾</Select.Icon>
       </Select.Trigger>
@@ -1055,7 +1066,11 @@ function ClickPopover() {
         <Button>Open popover</Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content sideOffset={6} className="bg-white border border-zinc-200 rounded-lg shadow-lg p-3">
+        <Popover.Content
+          aria-label="Click counter"
+          sideOffset={6}
+          className="bg-white border border-zinc-200 rounded-lg shadow-lg p-3"
+        >
           <Button onClick={() => setClicks((value) => value + 1)}>Clicked {clicks}</Button>
         </Popover.Content>
       </Popover.Portal>
@@ -1078,7 +1093,7 @@ function DiscardChanges() {
         title="Edit profile"
         description="Try to swipe this away."
       >
-        <input className={clsx(inputClass, 'w-full')} defaultValue="Unsaved change" />
+        <input aria-label="Display name" className={clsx(inputClass, 'w-full')} defaultValue="Unsaved change" />
         <AlertDialog.Root open={asking} onOpenChange={setAsking}>
           <AlertDialog.Portal>
             <AlertDialog.Overlay className="fixed inset-0 bg-black/50" />
@@ -1107,19 +1122,27 @@ function DiscardChanges() {
 
 function ChatBubbleDemo() {
   const [messages, setMessages] = React.useState(0);
+  const [open, setOpen] = React.useState(false);
+  const [pinned, setPinned] = React.useState(false);
   return (
     <>
-      <Sheet trigger={<Open />} title="Order details">
+      <Sheet trigger={<Open />} title="Order details" open={open} onOpenChange={setOpen}>
         <Filler paragraphs={2} />
       </Sheet>
-      <button
-        id="chat-bubble"
-        data-vaul-elevate=""
-        onClick={() => setMessages((value) => value + 1)}
-        className="fixed bottom-3 left-3 z-50 rounded-full bg-zinc-900 text-white text-xs font-medium h-11 px-4 shadow-lg"
-      >
-        Chat ({messages})
-      </button>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={pinned} onChange={(event) => setPinned(event.target.checked)} />
+        Show chat on all drawers
+      </label>
+      {(open || pinned) && (
+        <button
+          id="chat-bubble"
+          data-vaul-elevate=""
+          onClick={() => setMessages((value) => value + 1)}
+          className="fixed bottom-3 left-3 z-50 rounded-full bg-zinc-900 text-white text-xs font-medium h-11 px-4 shadow-lg"
+        >
+          Chat ({messages})
+        </button>
+      )}
     </>
   );
 }
@@ -1604,7 +1627,7 @@ function Stress() {
       </Scenario>
 
       <Scenario n="12.3" title="Heavy content" checks={['500 rows: opening and dragging stay smooth']}>
-        <Sheet trigger={<Open />} title="500 rows" className="h-[90%]">
+        <Sheet trigger={<Open />} title="500 rows" className="h-[90%]" keyboardScroll>
           {Array.from({ length: 500 }, (_, index) => (
             <div key={index} className="py-2 border-b border-zinc-100 text-sm">
               Row {index + 1}

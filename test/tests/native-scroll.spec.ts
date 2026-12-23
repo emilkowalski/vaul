@@ -1,5 +1,6 @@
+import { touchSwipe } from './touch';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { openDrawer, waitForRest } from './helpers';
+import { openDrawer, trackDrawerSprings, waitForRest } from './helpers';
 
 /**
  * Plain bottom drawers on touch screens are moved by native scrolling. Drags need trusted touches,
@@ -9,38 +10,106 @@ test.beforeEach(({}, testInfo) => {
   test.skip(!testInfo.project.use.hasTouch, 'Native scrolling is for touch screens');
 });
 
-async function touchSwipe(
-  page: Page,
-  from: { x: number; y: number },
-  dy: number,
-  { ms = 200, release = true, client }: { ms?: number; release?: boolean; client?: CDPSession } = {},
-) {
-  const cdp = client ?? (await page.context().newCDPSession(page));
-  // CDP can take several frames to acknowledge each move. Preserve the
-  // requested finger velocity even when other browsers are running.
-  const start = Date.now();
-  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', elapsed: number, y?: number) =>
-    cdp.send('Input.dispatchTouchEvent', {
-      type,
-      timestamp: (start + elapsed) / 1000,
-      touchPoints: y === undefined ? [] : [{ x: Math.round(from.x), y: Math.round(y) }],
-    });
-  await send('touchStart', 0, from.y);
-  const steps = Math.max(4, Math.round(ms / 16));
-  for (let step = 1; step <= steps; step++) {
-    const elapsed = (ms * step) / steps;
-    const remaining = start + elapsed - Date.now();
-    if (remaining > 0) await page.waitForTimeout(remaining);
-    await send('touchMove', elapsed, from.y + (dy * step) / steps);
-  }
-  if (release) await send('touchEnd', ms + 1);
-  return cdp;
-}
-
 test.describe('Native scrolling', () => {
+  test('catching the opening spring keeps the sheet at the finger', async ({ page }) => {
+    await page.goto('/with-scaled-background?native');
+    await page.waitForLoadState('networkidle');
+    const jump = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement) => {
+      trigger.click();
+      for (let frame = 0; frame < 20; frame++) {
+        await new Promise(requestAnimationFrame);
+        const el = document.querySelector<HTMLElement>('[data-vaul-drawer][data-driver="scroll-snap"]');
+        const spring = el
+          ?.getAnimations()
+          .find((animation) =>
+            (animation.effect as KeyframeEffect).getKeyframes().some((keyframe) => keyframe.translate),
+          );
+        if (!el || !spring || Number(spring.currentTime) < 16) continue;
+        // Make the rendered position differ from the SDK's estimate based on elapsed time.
+        spring.pause();
+        spring.currentTime = 85;
+        const before = el.getBoundingClientRect().top;
+        el.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{ clientY: before }] }));
+        return { distance: Math.abs(el.getBoundingClientRect().top - before), state: spring.playState };
+      }
+      throw new Error('Missing native entry');
+    });
+    expect(jump.state).toBe('idle');
+    expect(jump.distance).toBeLessThan(2);
+  });
+
+  test('letting go of a caught opening springs on from where it was held', async ({ page }) => {
+    await page.goto('/with-scaled-background?native');
+    await page.waitForLoadState('networkidle');
+    const held = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      trigger.click();
+      let el: HTMLElement | null = null;
+      const travelled = () => innerHeight - el!.getBoundingClientRect().top;
+      for (let i = 0; i < 40; i++) {
+        await frame();
+        el = document.querySelector<HTMLElement>('[data-vaul-drawer][data-driver="scroll-snap"]');
+        if (el && travelled() > 40) break;
+      }
+      if (!el) throw new Error('Missing drawer');
+      const touch = (type: string, touches: object[]) =>
+        el!.dispatchEvent(Object.assign(new Event(type, { bubbles: true, composed: true }), { touches }));
+      touch('touchstart', [{ clientY: innerHeight - 10 }]);
+      for (let i = 0; i < 6; i++) await frame();
+      const at = travelled();
+      touch('touchend', []);
+      return { at, released: travelled(), snapping: el.parentElement!.style.scrollSnapType };
+    });
+    const panel = page.locator('[data-vaul-drawer]');
+    expect(held.released - held.at).toBeLessThan(40);
+    expect(held.snapping).toContain('mandatory');
+    await waitForRest(panel);
+    await expect(panel).toHaveAttribute('data-open', '');
+    expect((await panel.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height - held.at);
+  });
+
+  test('a drawer raised onto the keyboard closes as it passes behind it', async ({ page }) => {
+    // Only on iOS does UI SDK leave a drawer that's out of sight to the end of its scroll.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'iPhone' }));
+    await page.goto('/with-scaled-background?native');
+    await page.waitForLoadState('networkidle');
+    await openDrawer(page);
+    const panel = page.locator('[data-vaul-drawer]');
+    await waitForRest(panel);
+    const left = await panel.evaluate(async (el: HTMLElement) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const host = el.closest<HTMLElement>('[data-slot="drawer-viewport"]')!;
+      const touch = (type: string, clientY?: number) => {
+        const touches = clientY === undefined ? [] : [{ clientX: 20, clientY }];
+        el.dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true, composed: true }), { touches, changedTouches: [] }),
+        );
+      };
+      host.style.translate = '0 -200px';
+      host.style.scrollSnapType = 'none';
+      touch('touchstart', 100);
+      touch('touchmove', 200);
+      host.scrollTop -= 100;
+      await frame();
+      await frame();
+      touch('touchmove', 300);
+      touch('touchend');
+      // Out of sight straight away, with the last of its momentum still to go.
+      let top = 100;
+      for (; top > 10 && el.hasAttribute('data-open'); top--) {
+        host.scrollTop = top;
+        await frame();
+      }
+      return top;
+    });
+    expect(left).toBeGreaterThan(70);
+    await expect(panel).toBeHidden();
+  });
+
   for (const [section, title] of [
     ['basics', 'Default drawer'],
     ['gestures', 'Drag tracking and release'],
+    ['snap', 'Three snap points'],
   ] as const) {
     test(`${title} keeps native momentum with event logging`, async ({ page }) => {
       await page.goto(`/playground?native#${section}`);
@@ -134,8 +203,11 @@ test.describe('Native scrolling', () => {
       const content = page.getByTestId('content');
       await expect(content).toHaveAttribute('data-driver', 'scroll-snap');
       const box = (await content.boundingBox())!;
+      const springs = await trackDrawerSprings(content);
       await touchSwipe(page, { x: box.x + box.width / 2, y: box.y + 60 }, 300);
       await expect(content).toBeHidden();
+      // An accepted native dismissal must not start a second spring back to open.
+      expect(await springs.jsonValue()).toHaveLength(0);
     });
 
     test('follows the finger, and settles back from a short slow drag', async ({ page }) => {
@@ -533,6 +605,50 @@ for (const edge of ['bottom', 'top', 'left', 'right'] as const) {
   });
 }
 
+test('a list that starts scrolling at the last stop can hand a pull back to the drawer on iOS', async ({ page }) => {
+  test.skip(page.viewportSize()!.height < 500, 'The sheet needs room above its 355px stop');
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+  await page.goto('/with-snap-points?native');
+  await openDrawer(page);
+  const content = page.getByTestId('content');
+  const host = content.locator('..');
+  await host.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+  await expect(content).toHaveAttribute('data-scroll-guard', '');
+  const list = content.locator('.overflow-y-auto');
+  await expect(list).toHaveCSS('overscroll-behavior-y', 'auto');
+  // A dynamic opt-out may live on the list or on a wrapper around it.
+  for (const target of [list, content]) {
+    await target.evaluate((el) => el.setAttribute('data-vaul-no-drag', ''));
+    await expect(list).toHaveCSS('overscroll-behavior-y', 'contain');
+    await target.evaluate((el) => el.setAttribute('data-vaul-no-drag', 'false'));
+    await expect(list).toHaveCSS('overscroll-behavior-y', 'auto');
+  }
+  await expect(host).toHaveCSS('overscroll-behavior-y', 'none');
+});
+
+test('a handle stays tappable when the native sheet is taller than its last stop', async ({ page }) => {
+  test.skip(page.viewportSize()!.height < 500, 'The sheet needs room above its 355px stop');
+  // Exercise the iOS hit-testing path on engines with scroll timelines but no touch callout.
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS);
+    CSS.supports = (property: string, value?: string) =>
+      property === '-webkit-touch-callout: none' ||
+      (value === undefined ? supports(property) : supports(property, value));
+  });
+  await page.goto('/with-handle?native');
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  await expect(content.locator('..')).toHaveAttribute('data-vaul-clip', '');
+  const handle = page.getByTestId('handle');
+  for (const index of ['1', '0']) {
+    const box = (await handle.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId('active-snap-index')).toHaveText(index);
+    await waitForRest(content);
+  }
+});
+
 test.describe('Snap points scroll natively', () => {
   // The page's 355px stop doesn't fit under the full-height one on a landscape phone.
   test.skip(({ viewport }) => (viewport?.height ?? 0) < 500, 'Snap points need a taller viewport');
@@ -566,6 +682,75 @@ test.describe('Snap points scroll natively', () => {
     await expect(page.locator('[inert]')).toHaveCount(0);
   });
 
+  test('touching a drawer leaves app scroll animations alone', async ({ page }) => {
+    const changed = await page.getByTestId('content').evaluate((el) => {
+      const timeline = el.getAnimations().find((animation) => animation.timeline !== document.timeline)?.timeline;
+      if (!timeline) throw new Error('Missing native scroll timeline');
+      const own = el.animate({ color: ['red', 'black'] }, { timeline, fill: 'both', easing: 'linear(0,0.5,1)' });
+      const end = () => String((own as Animation & { rangeEnd?: unknown }).rangeEnd);
+      const initial = end();
+      let scans = 0;
+      const all = document.getAnimations.bind(document);
+      const local = el.getAnimations.bind(el);
+      document.getAnimations = () => {
+        scans++;
+        return all();
+      };
+      el.getAnimations = () => {
+        scans++;
+        return local();
+      };
+      el.parentElement!.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      const result = scans > 0 || end() !== initial || (initial !== 'normal' && initial !== 'undefined');
+      own.cancel();
+      return result;
+    });
+    expect(changed).toBe(false);
+  });
+
+  test('dimming follows the scroll position with plain linear keyframes', async ({ page }) => {
+    const overlay = page.locator('[data-vaul-overlay]');
+    const host = page.locator('[data-slot="drawer-viewport"]').filter({ has: page.getByTestId('content') });
+    const easing = await overlay.evaluate(
+      (el) =>
+        el
+          .getAnimations()
+          .find((animation) => animation.timeline !== document.timeline)
+          ?.effect?.getTiming().easing,
+    );
+    expect(easing).toBe('linear');
+    const middle = await host.evaluate((el) => {
+      el.dispatchEvent(new Event('touchstart'));
+      el.style.scrollSnapType = 'none';
+      // First stop is 148px, second is 355px.
+      return el.scrollTop + 355 - 148;
+    });
+    const opacity = () => overlay.evaluate((el) => Number(getComputedStyle(el).opacity));
+    for (const fraction of [0.5, 1, 0]) {
+      await host.evaluate(
+        (el, { middle, fraction }) => {
+          el.scrollTop = middle + (el.scrollHeight - el.clientHeight - middle) * fraction;
+        },
+        { middle, fraction },
+      );
+      await expect.poll(opacity).toBeCloseTo(fraction, 2);
+    }
+  });
+
+  test('a controlled native swipe settles without a second spring', async ({ page }) => {
+    const content = page.getByTestId('content');
+    const host = page.locator('[data-slot="drawer-viewport"]').filter({ has: content });
+    const first = await host.evaluate((el) => el.scrollTop);
+    const springs = await trackDrawerSprings(content);
+    // Let the browser reach each stop as it does before reporting scrollend. Skip the middle
+    // stop in both directions, crossing the boundary where the page becomes modal.
+    await host.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(index(page)).toHaveText('2');
+    await host.evaluate((el, top) => (el.scrollTop = top), first);
+    await expect(index(page)).toHaveText('0');
+    expect(await springs.jsonValue()).toHaveLength(0);
+  });
+
   test('slow drags step through the stops and close from the first', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
     const client = await page.context().newCDPSession(page);
@@ -587,14 +772,230 @@ test.describe('Snap points scroll natively', () => {
     await expect(page.getByTestId('content')).toBeHidden();
   });
 
+  const flickToFullHeight = async (page: Page) => {
+    const content = page.getByTestId('content');
+    const box = (await content.boundingBox())!;
+    const client = await touchSwipe(page, { x: 40, y: box.y + 60 }, -320, { ms: 60 });
+    await expect(index(page)).toHaveText('2');
+    await waitForRest(content);
+    const full = (await content.boundingBox())!;
+    return { client, from: { x: 40, y: full.y + 60 } };
+  };
+
+  test('a fast downward flick from full height skips the lower stops and dismisses once', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
+    const { client, from } = await flickToFullHeight(page);
+    const distance = Math.round(page.viewportSize()!.height * 0.2);
+    await touchSwipe(page, from, distance, { ms: distance / 2, client });
+    await expect(page.getByTestId('content')).toBeHidden();
+    await expect(page.getByTestId('close-requests')).toHaveText('1');
+  });
+
+  test('pausing after a fast drag restores the middle stop', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
+    const { client, from } = await flickToFullHeight(page);
+    await touchSwipe(page, from, 400, { ms: 130, client, release: false });
+    await page.waitForTimeout(150);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(index(page)).toHaveText('1');
+    await expect(page.getByTestId('close-requests')).toHaveText('0');
+  });
+
   test('at the last stop, a tap on the dimmed page closes it', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Trusted touch input requires Chromium');
-    const client = await page.context().newCDPSession(page);
-    const box = (await page.getByTestId('content').boundingBox())!;
-    await touchSwipe(page, { x: 40, y: box.y + 60 }, -320, { ms: 60, client });
-    await waitForRest(page.getByTestId('content'));
-    await expect(index(page)).toHaveText('2');
+    await flickToFullHeight(page);
     await page.touchscreen.tap(20, 10);
     await expect(page.getByTestId('content')).toBeHidden();
   });
+});
+
+test.describe('Native gesture boundaries', () => {
+  test.beforeEach(({ browserName }) => test.skip(browserName !== 'chromium', 'Needs trusted touches'));
+
+  test('a second finger releases a stretched drawer and the next swipe still works', async ({ page }) => {
+    await page.goto('/with-scaled-background?native');
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    const box = (await content.boundingBox())!;
+    const start = { x: box.x + box.width / 2, y: box.y + 55 };
+    const cdp = await touchSwipe(page, start, -180, { ms: 350, release: false });
+    expect((await content.boundingBox())!.y).toBeLessThan(box.y - 10);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { ...start, y: start.y - 180, id: 0 },
+        { ...start, x: start.x + 60, y: start.y - 120, id: 1 },
+      ],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(async () => Math.abs((await content.boundingBox())!.y - box.y)).toBeLessThan(1.5);
+    await touchSwipe(page, start, box.height * 0.7, { ms: 250, client: cdp });
+    await expect(content).toBeHidden();
+  });
+
+  test('a canceled pull under reduced motion leaves no automatic return', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/with-scaled-background?native');
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    const box = (await content.boundingBox())!;
+    const cdp = await touchSwipe(page, { x: box.width / 2, y: box.y + 55 }, -160, { ms: 260, release: false });
+    expect((await content.boundingBox())!.y).toBeLessThan(box.y - 10);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    const host = page.locator('[data-slot="drawer-viewport"]').filter({ has: content });
+    expect(
+      await host.evaluate((el) =>
+        el.getAnimations().some((a) => (a.effect as KeyframeEffect).getKeyframes().some((frame) => frame.transform)),
+      ),
+    ).toBe(false);
+    expect(Math.abs((await content.boundingBox())!.y - box.y)).toBeLessThan(1.5);
+  });
+
+  test('a paused release snaps relative to the visible height, excluding the toolbar', async ({ page }) => {
+    await page.goto('/with-scaled-background?native');
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    const box = (await content.boundingBox())!;
+    for (const fraction of [0.45, 0.6]) {
+      const client = await touchSwipe(page, { x: box.width / 2, y: box.y + 55 }, box.height * fraction, {
+        ms: 500,
+        release: false,
+      });
+      await page.waitForTimeout(200);
+      const actual = ((await content.boundingBox())!.y - box.y) / box.height;
+      expect(actual).toBeGreaterThan(fraction - 0.08);
+      expect(actual).toBeLessThan(fraction + 0.02);
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      if (fraction < 0.5) {
+        await expect.poll(async () => Math.abs((await content.boundingBox())!.y - box.y)).toBeLessThan(1.5);
+      }
+    }
+    await expect(content).toBeHidden();
+  });
+
+  test('a drag from the lower handle moves the sheet on a scrollable page and outside taps still work', async ({
+    page,
+  }) => {
+    await page.goto('/playground?native&clean#snap');
+    await page.waitForLoadState('networkidle');
+    const button = page
+      .locator('#snap div.rounded-xl')
+      .filter({ hasText: 'Three snap points' })
+      .last()
+      .getByRole('button', { name: 'Open' });
+    await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await button.tap();
+    const sheet = page.locator('[data-vaul-drawer][data-open]').last();
+    await waitForRest(sheet);
+    const y = await page.evaluate(() => scrollY);
+    expect(y).toBeGreaterThan(0);
+    const handle = sheet.locator('[data-vaul-handle]');
+    const box = (await handle.boundingBox())!;
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    expect(
+      await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-vaul-handle]'), start),
+    ).toBe(true);
+    await touchSwipe(page, start, -196, { ms: 650 });
+    await expect.poll(async () => page.viewportSize()!.height - (await sheet.boundingBox())!.y).toBeCloseTo(355, 0);
+    expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThanOrEqual(1);
+    await button.tap();
+    await expect(sheet).toBeHidden();
+  });
+
+  test('changing drivers while open rebinds both drag and release callbacks', async ({ page }) => {
+    await page.goto('/callbacks?native&switch');
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    for (const driver of ['scroll-snap', 'pointer']) {
+      await page.getByTestId('switch-driver').tap();
+      await expect(content).toHaveAttribute('data-driver', driver);
+      await waitForRest(content);
+      const box = (await content.boundingBox())!;
+      const client = await touchSwipe(page, { x: box.width / 2, y: box.y + 40 }, 90, { ms: 380, release: false });
+      await page.waitForTimeout(200);
+      expect((await content.boundingBox())!.y - box.y).toBeGreaterThan(50);
+      expect(Number(await page.getByTestId('last-drag').textContent())).toBeGreaterThan(0.05);
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.getByTestId('log').getByText('release:true')).toHaveCount(driver === 'scroll-snap' ? 1 : 2);
+      await waitForRest(content);
+    }
+  });
+});
+
+for (const refuse of [true, false]) {
+  test(`controlled native release reports the committed state once (refuse=${refuse})`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Needs trusted touches');
+    await page.goto('/callbacks?native&refuse=' + refuse);
+    const content = page.getByTestId('content');
+    if (refuse) await waitForRest(content);
+    else await openDrawer(page);
+    const box = (await content.boundingBox())!;
+    const starts = await trackDrawerSprings(content);
+    await touchSwipe(page, { x: box.width / 2, y: box.y + 40 }, box.height * 0.75, { ms: 210 });
+    const log = page.getByTestId('log');
+    await expect(log.getByText('openChange:false:swipe')).toHaveCount(1);
+    await expect(log.getByText('release:' + refuse)).toHaveCount(1);
+    if (refuse) {
+      await waitForRest(content);
+      expect(Math.abs((await content.boundingBox())!.y - box.y)).toBeLessThan(1.5);
+    } else {
+      await expect(content).toBeHidden();
+      expect(await starts.jsonValue()).toHaveLength(0);
+    }
+    await expect(log.getByText('close', { exact: true })).toHaveCount(refuse ? 0 : 1);
+    await expect(log.getByText('animationEnd:false')).toHaveCount(refuse ? 0 : 1);
+    if (!refuse) {
+      const entries = await log.locator('li').allTextContents();
+      expect(entries.indexOf('close')).toBeLessThan(entries.indexOf('animationEnd:false'));
+    }
+  });
+}
+
+test('the first undimmed stop of a non-dismissible native sheet is reachable', async ({ page }) => {
+  test.skip(page.viewportSize()!.height < 500, 'Snap points need a taller viewport');
+  await page.goto('/with-snap-points?native-locked');
+  await openDrawer(page);
+  const content = page.getByTestId('content');
+  await expect(content).toHaveAttribute('data-driver', 'scroll-snap');
+  const hits = await content.evaluate((el) => {
+    const y = el.getBoundingClientRect().top;
+    const inside = (at: number) => el.contains(document.elementFromPoint(60, at));
+    return [inside(y + 15), inside(y - 50)];
+  });
+  expect(hits).toEqual([true, false]);
+});
+
+test('momentum from a slower swipe cannot hide a drawer after its owner refuses', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Needs Chromium momentum and trusted touches');
+  await page.goto('/callbacks?native&refuse=true');
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  const box = (await content.boundingBox())!;
+  // Use real timestamps. The browser continues to scroll for several frames
+  // after release, including while the return spring is already running.
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: 160, y: Math.round(y) }],
+    });
+  const start = box.y + 25;
+  await send('touchStart', start);
+  for (let step = 1; step <= 8; step++) {
+    await send('touchMove', start + (box.height * step) / 10);
+    await page.waitForTimeout(16);
+  }
+  await send('touchEnd');
+  await expect(page.getByText('openChange:false:swipe')).toHaveCount(1);
+  await expect(page.getByText('release:true')).toHaveCount(1);
+  await waitForRest(content);
+  expect((await content.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await expect(content).toBeInViewport();
+  await expect(page.getByTestId('input')).toBeEditable();
 });

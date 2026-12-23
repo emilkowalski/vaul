@@ -3,7 +3,32 @@
 
 # Vaul 2
 
-This branch builds a React 19 drawer on [UI SDK Drawer](https://ui-sdk.dev/docs/react/components/drawer). The examples below target the v2 beta in this checkout. See the [migration guide](MIGRATION.md) for version requirements, changed defaults, and the prop reference.
+This checkout includes drawers for React, Vue, Svelte, Solid, Angular, and plain HTML. The packages are local betas. The [migration guide](MIGRATION.md) covers the React API and v1 compatibility.
+
+## Try the same drawer in each framework
+
+Use Node 24 and pnpm 8.8.0. From the repository root, run `pnpm install --frozen-lockfile` and `pnpm playground`. Open [the playground](http://127.0.0.1:3460/), choose an example, then switch frameworks. The example stays selected. Each switch destroys the previous drawer and mounts the new one. Use **Copy link** to share a particular combination.
+
+| Framework | Entry | Example |
+| --- | --- | --- |
+| React 19 | `vaul` | [React](#a-bottom-drawer) |
+| Vue 3.5+ | `@vaul/vue` | [Components and v-model](packages/vue/README.md) |
+| Svelte 5.29+ | `@vaul/svelte` | [Components and snippets](packages/svelte/README.md) |
+| Solid 2.0.6+ | `@vaul/solid` | [Components and signals](packages/solid/README.md) |
+| Angular 22 | `@vaul/angular` | [Standalone directives and global styles](packages/angular/README.md) |
+| Web Components | `@vaul/web` | [Custom elements and events](packages/web/README.md) |
+
+Use the framework's own templates, refs, and event handlers. The root options share the same meanings. In a controlled drawer the owner accepts a request by updating the bound state. To keep form values, use `forceMount` on the portal. Static Angular templates and light DOM custom elements retain their nodes while hidden. The Angular example uses `@if` to unmount after exit.
+
+## Development
+
+- `pnpm build:frameworks` builds React, the [shared core](packages/core/README.md), and the five new packages. Run `pnpm type-check:frameworks` after building.
+- `pnpm build:playground` builds the packages and all examples. Run `pnpm -C playground start` to serve an existing build. Rebuild after changing source files.
+- `pnpm check:frameworks` packs the six new packages and type-checks them together in an empty consumer without React.
+- After building, `pnpm size:frameworks` reports initial and fully loaded gzip bytes, including styles and UI SDK and excluding framework peers. Tarball sizes are separate. Use `pnpm --silent size:frameworks --json` to save a baseline.
+- With the built playground running, `CPU=4 RUNS=5 pnpm --silent bench:frameworks > results.jsonl` measures the first open and close and five warm cycles for each framework with a basic drawer and a 500-row list. It uses Chromium on desktop and an emulated Pixel with 4× CPU slowdown. Frame intervals come from `requestAnimationFrame`. Compare runs on the same machine with other tests stopped.
+- `pnpm exec playwright install chromium firefox webkit` installs the browser engines. After building the playground, use `pnpm test:frameworks` for the shared tests or `pnpm test:frameworks --project=chromium -g 'controlled'` for a subset. The runner starts the static server automatically. Set `VAUL_PLAYGROUND_URL` to test an existing deployment.
+- `pnpm test` runs the existing React unit and browser tests. The iPhone and Pixel Playwright projects use emulation. Test mobile Safari and Chrome on hardware for keyboard, system gestures, and momentum scrolling.
 
 ## A bottom drawer
 

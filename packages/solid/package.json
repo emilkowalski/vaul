@@ -1,0 +1,41 @@
+{
+  "name": "@vaul/solid",
+  "version": "2.0.0-beta.0",
+  "description": "Drawer components for Solid.",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist/*.js",
+    "dist/*.jsx",
+    "dist/*.d.ts"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "solid": "./dist/index.jsx",
+      "node": "./dist/server.js",
+      "browser": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node build.mjs",
+    "type-check": "tsc --noEmit",
+    "build:demo": "node build.mjs --demo"
+  },
+  "dependencies": {
+    "@vaul/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@solidjs/web": "^2.0.6",
+    "solid-js": "^2.0.6"
+  },
+  "devDependencies": {
+    "@solidjs/compiler": "2.0.5",
+    "@solidjs/web": "2.0.6",
+    "esbuild": "0.28.2",
+    "solid-js": "2.0.6",
+    "typescript": "5.9.3"
+  }
+}

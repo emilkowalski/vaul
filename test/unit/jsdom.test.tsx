@@ -97,3 +97,24 @@ test('unmounting an entire scaled stack restores the original wrapper styles', a
     wrapper.remove();
   }
 });
+
+test('body portals share a host and release it after the last unmount', () => {
+  // The SDK moves a popup to body in browsers without the popover API,
+  // including jsdom. Plain portal children stay in the React portal itself.
+  const portal = (
+    <Drawer.Root>
+      <Drawer.Portal>
+        <span>Portalled</span>
+      </Drawer.Portal>
+    </Drawer.Root>
+  );
+  const first = render(portal);
+  const host = screen.getByText('Portalled').parentElement!;
+  expect(host.parentElement).toBe(document.body);
+  const second = render(portal);
+  expect(screen.getAllByText('Portalled').map((child) => child.parentElement === host)).toEqual([true, true]);
+  first.unmount();
+  expect(screen.getByText('Portalled').parentElement).toBe(host);
+  second.unmount();
+  expect(host.isConnected).toBe(false);
+});

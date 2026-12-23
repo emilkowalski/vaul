@@ -45,6 +45,12 @@ export type PortalProps = {
   forceMount?: true;
 };
 
+// Removing a direct child of body invalidates the entire page with common
+// sibling selectors (e.g. Tailwind's space-y utilities). Keep one boxless
+// parent for every body portal, even on pages with hundreds of drawers.
+let portalHost: HTMLElement | null = null;
+let portals = 0;
+
 /**
  * Like v1, renders the overlay and content at the end of `document.body`, so the drawer isn't
  * part of a surrounding `<form>`. The drawer still shows in the browser's top layer. With a
@@ -52,9 +58,25 @@ export type PortalProps = {
  */
 export function Portal({ children, container, forceMount }: PortalProps) {
   const { setPortalContainer, container: rootContainer } = useDrawerContext('Portal');
-  const [mounted, setMounted] = React.useState(false);
+  const custom = container != null || (container === undefined && !!rootContainer);
+  const [host, setHost] = React.useState<HTMLElement | null>(null);
 
-  useIsomorphicLayoutEffect(() => setMounted(true), []);
+  useIsomorphicLayoutEffect(() => {
+    if (custom) return;
+    if (!portalHost) {
+      portalHost = document.createElement('div');
+      portalHost.style.display = 'contents';
+      portalHost.dataset.vaulNoElevate = '';
+      document.body.appendChild(portalHost);
+    }
+    portals++;
+    setHost(portalHost);
+    return () => {
+      if (--portals) return;
+      portalHost?.remove();
+      portalHost = null;
+    };
+  }, [custom]);
   useIsomorphicLayoutEffect(() => {
     if (container === undefined) return;
     setPortalContainer(container);
@@ -64,9 +86,8 @@ export function Portal({ children, container, forceMount }: PortalProps) {
   const content = <PortalContext.Provider value={{ forceMount: !!forceMount }}>{children}</PortalContext.Provider>;
   // With a container, UI SDK moves the drawer into it.
   // `null` means no container, as in Radix: the drawer goes to `<body>`, even with one on the root.
-  if (container != null || (container === undefined && rootContainer)) return content;
-  if (!mounted) return null;
-  return createPortal(content, document.body);
+  if (custom) return content;
+  return host && createPortal(content, host);
 }
 
 export type OverlayProps = Omit<React.ComponentPropsWithoutRef<'div'>, 'children'> &
@@ -88,11 +109,11 @@ export function Overlay({
   ref,
   ...props
 }: OverlayProps & { ref?: React.Ref<HTMLDivElement> }) {
-  const { snapPoints, modal, open, overlayRef, overlayDimmed } = useDrawerContext('Overlay');
+  const { snapPoints, modal, open, present, overlayRef, overlayDimmed } = useDrawerContext('Overlay');
   const composedRef = React.useMemo(() => composeRefs(ref, overlayRef, springOverlay), [ref, overlayRef]);
   const { element, children: content } = asChildProps(asChild, children);
   // Like v1, a drawer that leaves the page usable has no overlay to block it.
-  if (modal === false) return null;
+  if (!present || modal === false) return null;
   const hasSnapPoints = !!snapPoints && snapPoints.length > 0;
   return (
     <DrawerBackdrop
@@ -109,7 +130,8 @@ export function Overlay({
   );
 }
 
-export type HandleProps = React.ComponentPropsWithoutRef<'div'> & {
+type HandleElement = HTMLDivElement | HTMLButtonElement;
+export type HandleProps = React.HTMLAttributes<HandleElement> & {
   /** When `true`, pressing the handle doesn't move the drawer to its next snap point. */
   preventCycle?: boolean;
 };
@@ -124,7 +146,7 @@ export function Handle({
   onClick,
   ref,
   ...props
-}: HandleProps & { ref?: React.Ref<HTMLDivElement> }) {
+}: HandleProps & { ref?: React.Ref<HandleElement> }) {
   const { snapPoints, open } = useDrawerContext('Handle');
   const hitArea = (
     <span data-vaul-handle-hitarea="" aria-hidden="true">
@@ -135,7 +157,7 @@ export function Handle({
   if (!snapPoints || snapPoints.length < 2) {
     return (
       <div
-        ref={ref}
+        ref={ref as React.Ref<HTMLDivElement>}
         data-vaul-handle=""
         data-vaul-drawer-visible={open ? 'true' : 'false'}
         aria-hidden="true"
@@ -156,7 +178,7 @@ export function Handle({
       ref={ref as React.Ref<HTMLButtonElement>}
       render={slotOf(props) !== undefined ? renderWith('button', undefined, undefined, slotOf(props)) : undefined}
       onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-        onClick?.(event as unknown as React.MouseEvent<HTMLDivElement>);
+        onClick?.(event);
         if (preventCycle) event.preventDefault();
       }}
     >

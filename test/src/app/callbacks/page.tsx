@@ -9,6 +9,10 @@ function Callbacks() {
   const handleOnly = params.get('handleOnly') === 'true';
   // With `?refuse=true`, the owner keeps the drawer open whatever it asks for.
   const refuse = params.get('refuse') === 'true';
+  const [driver, setDriver] = useState<'pointer' | 'scroll-snap' | undefined>(
+    params.has('switch') ? 'pointer' : params.has('native') ? 'scroll-snap' : undefined,
+  );
+  const [resized, setResized] = useState(false);
   const [open, setOpen] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [lastDrag, setLastDrag] = useState<number | null>(null);
@@ -27,10 +31,12 @@ function Callbacks() {
       <div data-testid="drag-target">{dragTarget}</div>
       <Drawer.Root
         handleOnly={handleOnly}
+        driver={driver}
         open={refuse ? true : open}
         onOpenChange={(next, details) => {
           push(`openChange:${next}:${details.reason}`);
-          if (!refuse) setOpen(next);
+          if (!next && params.has('cancel')) details.cancel();
+          else if (!refuse) setOpen(next);
         }}
         onClose={() => push('close')}
         onAnimationEnd={(open) => push(`animationEnd:${open}`)}
@@ -45,9 +51,31 @@ function Callbacks() {
         </Drawer.Trigger>
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 bg-black/40" />
-          <Drawer.Content data-testid="content" className="bg-white rounded-t-[10px] h-[70vh] flex flex-col p-4 gap-4">
+          <Drawer.Content
+            style={resized ? { maxHeight: 280, minHeight: 60, overflowY: 'auto' } : undefined}
+            data-testid="content"
+            className="bg-white rounded-t-[10px] h-[70vh] flex flex-col p-4 gap-4"
+          >
             <Drawer.Handle data-testid="handle" />
             <Drawer.Title className="font-medium">Callbacks</Drawer.Title>
+            {params.has('owner') && (
+              <button data-testid="owner-close" onClick={() => setOpen(false)}>
+                Close from owner
+              </button>
+            )}
+            {params.has('size') && (
+              <button data-testid="resize" onClick={() => setResized(true)}>
+                Resize
+              </button>
+            )}
+            {params.has('switch') && (
+              <button
+                data-testid="switch-driver"
+                onClick={() => setDriver(driver === 'pointer' ? 'scroll-snap' : 'pointer')}
+              >
+                Switch driver
+              </button>
+            )}
             <input
               data-testid="input"
               aria-label="Note"

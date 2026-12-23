@@ -44,3 +44,35 @@ export function containsDeep(root: Node | null, node: Node | null) {
   }
   return false;
 }
+
+/** Restore inline properties, including !important, without replacing unrelated styles. */
+export function snapshotStyles({ style }: HTMLElement, properties: string[]) {
+  const saved = properties.map((key) => [key, style.getPropertyValue(key), style.getPropertyPriority(key)] as const);
+  return () => saved.forEach(([key, value, priority]) => style.setProperty(key, value, priority));
+}
+
+/** Dispatch from the actual element so compatibility callbacks see it as event.target. */
+export function dispatchOn<E extends Event>(target: EventTarget | null, event: E, handler: (event: E) => void) {
+  if (target) {
+    const listener = handler as EventListener;
+    target.addEventListener(event.type, listener, { once: true });
+    target.dispatchEvent(event);
+    target.removeEventListener(event.type, listener);
+  } else handler(event);
+  return event.defaultPrevented;
+}
+
+/** Passive by default so a drawer never delays native scrolling just to
+ * observe the gesture. One signal releases all listeners for this effect. */
+export function eventGroup(view: Window & typeof globalThis) {
+  const controller = new view.AbortController();
+  function on<K extends keyof GlobalEventHandlersEventMap>(
+    target: EventTarget | null,
+    type: K,
+    listener: (event: GlobalEventHandlersEventMap[K]) => void,
+    options?: AddEventListenerOptions,
+  ) {
+    target?.addEventListener(type, listener as EventListener, { passive: true, ...options, signal: controller.signal });
+  }
+  return { on, abort: () => controller.abort() };
+}

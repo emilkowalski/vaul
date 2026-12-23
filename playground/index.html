@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Vaul playground</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./vaul.css" />
+    <link rel="stylesheet" href="./playground.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <div data-vaul-drawer-wrapper>
+      <main>
+        <header>
+          <h1>
+            <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+              <rect width="26" height="26" rx="7" fill="currentColor" />
+              <path d="M5 22V12q0-3 3-3h10q3 0 3 3v10" fill="var(--surface)" />
+              <path d="M11 12h4" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" /></svg
+            >Vaul <span>Playground</span>
+          </h1>
+          <button id="copy" type="button">Copy link</button>
+        </header>
+        <fieldset id="frameworks"><legend>Framework</legend></fieldset>
+        <div class="workspace">
+          <aside>
+            <label for="example">Example</label>
+            <select id="example"></select>
+            <nav aria-label="Examples"></nav>
+          </aside>
+          <section aria-labelledby="heading">
+            <div class="stage">
+              <div class="intro">
+                <h2 id="heading"></h2>
+                <p id="guide"></p>
+                <div id="mount" aria-busy="true"></div>
+              </div>
+              <div class="corner"><span id="runtime"></span><span id="driver"></span></div>
+            </div>
+            <div class="history">
+              <div>
+                <h2>Events</h2>
+                <button id="clear" type="button">Clear</button>
+              </div>
+              <ol id="events" tabindex="0" aria-label="Drawer events" aria-live="polite" aria-relevant="additions"></ol>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

@@ -27,8 +27,13 @@ try {
 
   writeFileSync(
     join(dir, 'import.js'),
-    "const vaul = await import('vaul');\n" +
+    "import { readFileSync } from 'node:fs';\n" +
+      "const vaul = await import('vaul');\n" +
       "if (typeof vaul.Drawer.Root !== 'function') throw new Error('Drawer.Root is missing');\n" +
+      // The ambient CSS declaration below would also accept a missing stylesheet.
+      "const css = readFileSync(new URL(import.meta.resolve('vaul/style.css')), 'utf8');\n" +
+      "if (!css.includes('[data-vaul-drawer]')) throw new Error('Missing published drawer styles');\n" +
+      "console.log('Public stylesheet ok:', css.length, 'characters');\n" +
       "console.log('Node import ok:', Object.keys(vaul.Drawer).join(', '));\n",
   );
   run('node', ['import.js']);
@@ -47,7 +52,10 @@ try {
       'export const App = () => (\n' +
       '  <Drawer.Root {...props} onDrag={(event) => event.currentTarget.dataset}>\n' +
       '    <Drawer.Trigger>Open</Drawer.Trigger>\n' +
-      '    <Drawer.Portal><Overlay /><Content><Drawer.Title>Hi</Drawer.Title></Content></Drawer.Portal>\n' +
+      '    <Drawer.Portal><Overlay /><Content><Drawer.Title>Hi</Drawer.Title>\n' +
+      '      <Drawer.Handle ref={React.createRef<HTMLButtonElement | HTMLDivElement>()}\n' +
+      '        onClick={(event) => { if (event.currentTarget instanceof HTMLButtonElement) event.currentTarget.focus(); }} />\n' +
+      '    </Content></Drawer.Portal>\n' +
       '  </Drawer.Root>\n' +
       ');\n',
   );

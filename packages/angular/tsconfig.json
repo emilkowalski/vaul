@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "declaration": true,
+    "skipLibCheck": true,
+    "types": [],
+    "rootDir": "./src",
+    "outDir": "./dist"
+  },
+  "angularCompilerOptions": {
+    "compilationMode": "partial",
+    "strictTemplates": true,
+    "strictInjectionParameters": true
+  },
+  "files": ["src/index.ts"]
+}

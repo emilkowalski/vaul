@@ -38,23 +38,41 @@ async function oneFile() {
 }
 
 /**
- * With code splitting: every chunk, and the entry with what it imports statically, leaving out the
- * chunks Vaul loads itself: the native-scroll one only on phones, the other at idle on any page.
- * (esbuild marks the targets of dynamic imports as entry points too.)
+ * Report the static import graph and everything esbuild writes, for comparison
+ * with earlier runs. A barrel import can leave unrelated dynamic entries on disk.
+ * Follow actual imports from the entry and gzip each chunk separately to estimate
+ * the transfer cost when every reachable feature has loaded.
  */
 function splitSizes(result) {
   const outputs = Object.entries(result.metafile.outputs).map(([path, meta]) => [basename(path), meta]);
   const meta = new Map(outputs);
   const contents = new Map(result.outputFiles.map((file) => [basename(file.path), file]));
-  const eager = new Set();
-  const visit = (name) => {
-    if (eager.has(name) || !meta.has(name)) return;
-    eager.add(name);
-    for (const { path, kind } of meta.get(name).imports) if (kind === 'import-statement') visit(basename(path));
+  const graph = (includeLazy) => {
+    const seen = new Set();
+    function visit(name) {
+      if (seen.has(name) || !meta.has(name)) return;
+      seen.add(name);
+      for (const { path, kind, external } of meta.get(name).imports) {
+        if (!external && (includeLazy || kind === 'import-statement')) visit(basename(path));
+      }
+    }
+    visit(outputs.find(([, { entryPoint }]) => entryPoint?.endsWith('entry.js'))[0]);
+    return files(seen);
   };
-  visit(outputs.find(([, { entryPoint }]) => entryPoint?.endsWith('entry.js'))[0]);
   const files = (names) => [...names].filter((name) => name.endsWith('.js')).map((name) => contents.get(name));
-  return { eager: sum(files(eager)), total: sum(files(meta.keys())) };
+  const transfer = (chunks) => {
+    const sizes = chunks.map((chunk) => measure(chunk.contents));
+    return {
+      min: sizes.reduce((n, size) => n + size.min, 0),
+      gzip: sizes.reduce((n, size) => n + size.gzip, 0),
+    };
+  };
+  const eager = graph(false);
+  return {
+    eager: sum(eager),
+    total: sum(files(meta.keys())),
+    transfer: { eager: transfer(eager), all: transfer(graph(true)) },
+  };
 }
 
 async function split() {
@@ -111,6 +129,11 @@ try {
     row('With UI SDK, code split, without lazy chunks', results.split.eager);
     row("Vaul's own code and CSS", results.own.total);
     row("Vaul's own, without lazy chunks", results.own.eager);
+    console.log('\nGzip per file, reachable imports only:');
+    row('With UI SDK, initial load', results.split.transfer.eager);
+    row('With UI SDK, all features', results.split.transfer.all);
+    row("Vaul's own, initial load", results.own.transfer.eager);
+    row("Vaul's own, all features", results.own.transfer.all);
     console.log('\nBy source file, minified:');
     for (const [file, bytes] of Object.entries(results.bySource)) console.log(`  ${file.padEnd(42)}${kb(bytes)}`);
   }

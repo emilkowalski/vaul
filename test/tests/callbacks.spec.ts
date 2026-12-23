@@ -143,3 +143,40 @@ test('the drag readout matches the last painted position when held still', async
   await waitForRest(content);
   await expect(content.locator('.tabular-nums')).toHaveText('0%');
 });
+
+for (const mode of ['refuse', 'cancel']) {
+  test(`${mode} a close request without firing onClose`, async ({ page }) => {
+    await page.goto(`/callbacks?${mode}=true`);
+    const content = page.getByTestId('content');
+    if (mode === 'cancel') await openDrawer(page);
+    else await waitForRest(content);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => log(page)).toContain('openChange:false:escape-key');
+    await expect(content).toHaveAttribute('data-open', '');
+    expect(await log(page)).not.toContain('close');
+  });
+}
+
+test('the owner can start a close without a close request', async ({ page }) => {
+  await page.goto('/callbacks?owner');
+  await openDrawer(page);
+  await page.getByTestId('owner-close').click();
+  await expect(page.getByTestId('content')).toBeHidden();
+  await expect
+    .poll(() => log(page))
+    .toEqual(['openChange:true:trigger-press', 'animationEnd:true', 'close', 'animationEnd:false']);
+});
+
+test('a resize preserves new sizing and overflow styles supplied by React', async ({ page }) => {
+  await page.goto('/callbacks?size');
+  await openDrawer(page);
+  await page.getByTestId('resize').click();
+  const content = page.getByTestId('content');
+  await expect(content).toHaveCSS('max-height', '280px');
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: width - 20, height });
+  await waitForRest(content);
+  await expect(content).toHaveCSS('max-height', '280px');
+  await expect(content).toHaveCSS('min-height', '60px');
+  await expect(content).toHaveCSS('overflow-y', 'auto');
+});

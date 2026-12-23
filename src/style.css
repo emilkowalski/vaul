@@ -51,6 +51,43 @@
 [data-driver='scroll-snap'][data-interactive] {
   pointer-events: auto;
 }
+/* On iOS the modal scroll guard also contains lists that only become scrollable
+   after expansion. Let a pull at the top reach the native viewport, which still
+   guards the page. Leave nested layers and the app's own scroll rules alone. */
+@layer ui-sdk {
+  [data-vaul-drawer][data-driver='scroll-snap'][data-scroll-guard]
+    :not(
+      :where(
+          textarea,
+          [popover],
+          [data-scroll-guard] [popover] *,
+          [data-vaul-no-drag]:not([data-vaul-no-drag='false']),
+          [data-vaul-no-drag]:not([data-vaul-no-drag='false']) *
+        )
+    ) {
+    overscroll-behavior-y: auto;
+  }
+}
+/* WebKit won't pan a pointer-transparent scrollport, even if its child accepts touches.
+   Limit hit testing to the visible sheet, following its compositor scroll position. */
+@supports (animation-timeline: scroll(self)) {
+  @keyframes vaul-hit-area {
+    from {
+      clip-path: inset(var(--vaul-scroll-start) 0 0);
+    }
+    to {
+      clip-path: inset(calc(var(--vaul-scroll-start) - var(--vaul-scroll-range)) 0 0);
+    }
+  }
+  [data-slot='drawer-viewport'][data-vaul-clip]:has(> [data-interactive][data-open]) {
+    pointer-events: auto !important;
+    animation: vaul-hit-area linear both;
+    animation-timeline: scroll(self);
+    /* A tall sheet can scroll farther than its last stop. Keep the clip moving
+       one pixel per pixel of scroll, even when that stop is only partway up. */
+    animation-range-end: var(--vaul-scroll-range);
+  }
+}
 /* The keyboard is followed in `keyboard.ts`, without resizing the drawer. */
 [data-slot='drawer-viewport']:has(> [data-vaul-drawer], > [data-vaul-axis]) {
   --keyboard-inset: 0px !important;
@@ -66,6 +103,9 @@
 :where([data-driver='scroll-snap'] [data-vaul-no-drag]:not([data-vaul-no-drag='false'])) {
   touch-action: pan-x;
 }
+/* An authored display rule such as flex otherwise overrides the browser's
+   hidden attribute on retained content. */
+[data-vaul-hidden][hidden],
 [data-vaul-drawer][data-vaul-measuring='insets'] {
   display: none !important;
 }
@@ -110,6 +150,7 @@
   position: absolute;
   z-index: -1;
   background: inherit;
+  --vaul-fill: var(--vaul-overscroll-fill, transparent);
   pointer-events: none;
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='bottom'])::after {
@@ -117,34 +158,32 @@
   left: 0;
   right: 0;
   height: 120px;
-  box-shadow: 0px 120px 0 var(--vaul-overscroll-fill, transparent), 0px 240px 0 var(--vaul-overscroll-fill, transparent),
-    0px 360px 0 var(--vaul-overscroll-fill, transparent), 0px 480px 0 var(--vaul-overscroll-fill, transparent);
+  box-shadow: 0px 120px var(--vaul-fill), 0px 240px var(--vaul-fill), 0px 360px var(--vaul-fill),
+    0px 480px var(--vaul-fill);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='top'])::after {
   bottom: 100%;
   left: 0;
   right: 0;
   height: 120px;
-  box-shadow: 0px -120px 0 var(--vaul-overscroll-fill, transparent),
-    0px -240px 0 var(--vaul-overscroll-fill, transparent), 0px -360px 0 var(--vaul-overscroll-fill, transparent),
-    0px -480px 0 var(--vaul-overscroll-fill, transparent);
+  box-shadow: 0px -120px var(--vaul-fill), 0px -240px var(--vaul-fill), 0px -360px var(--vaul-fill),
+    0px -480px var(--vaul-fill);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='left'])::after {
   right: 100%;
   top: 0;
   bottom: 0;
   width: 120px;
-  box-shadow: -120px 0px 0 var(--vaul-overscroll-fill, transparent),
-    -240px 0px 0 var(--vaul-overscroll-fill, transparent), -360px 0px 0 var(--vaul-overscroll-fill, transparent),
-    -480px 0px 0 var(--vaul-overscroll-fill, transparent);
+  box-shadow: -120px 0px var(--vaul-fill), -240px 0px var(--vaul-fill), -360px 0px var(--vaul-fill),
+    -480px 0px var(--vaul-fill);
 }
 :where([data-vaul-drawer][data-vaul-drawer-direction='right'])::after {
   left: 100%;
   top: 0;
   bottom: 0;
   width: 120px;
-  box-shadow: 120px 0px 0 var(--vaul-overscroll-fill, transparent), 240px 0px 0 var(--vaul-overscroll-fill, transparent),
-    360px 0px 0 var(--vaul-overscroll-fill, transparent), 480px 0px 0 var(--vaul-overscroll-fill, transparent);
+  box-shadow: 120px 0px var(--vaul-fill), 240px 0px var(--vaul-fill), 360px 0px var(--vaul-fill),
+    480px 0px var(--vaul-fill);
 }
 
 /* Plain attribute selectors, like v1: with snap points the handle is a <button>, and resets such as
@@ -184,6 +223,16 @@
 :where([data-vaul-handle]:focus-visible) {
   outline: 2px solid currentColor;
   outline-offset: 4px;
+}
+
+/* Forced colors can map both the pill and the sheet to Canvas. Keep the
+   outline free for keyboard focus and draw the grip inside its usual box. */
+@media (forced-colors: active) {
+  [data-vaul-handle] {
+    box-sizing: border-box;
+    border: 2px solid ButtonText;
+    opacity: 1;
+  }
 }
 
 /* Expands the handle's hit area to a 44×44 tap target on touch screens. */
@@ -270,6 +319,8 @@
   display: flex;
   pointer-events: none;
   transform-origin: bottom left;
+  /* Not flex-start, which is the other side in a right-to-left page. */
+  justify-content: left;
 }
 [data-vaul-axis='left'] > [data-vaul-upright] {
   bottom: 0;
@@ -280,7 +331,7 @@
   bottom: 100vw;
   left: 0;
   rotate: 90deg;
-  justify-content: flex-end;
+  justify-content: right;
 }
 [data-vaul-upright] > [data-vaul-drawer] {
   --vaul-stack: var(--vaul-side-stack);
@@ -296,6 +347,11 @@
   initial-value: 0;
 }
 @property --vaul-page-scale {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+@property --vaul-page-scale-alt {
   syntax: '<number>';
   inherits: false;
   initial-value: 1;

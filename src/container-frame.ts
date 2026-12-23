@@ -1,4 +1,5 @@
-import type * as React from 'react';
+import type { Container, DrawerDirection } from './core-types';
+import { boxOf, containsDeep, eventGroup, snapshotStyles, viewportOf } from './dom';
 
 /**
  * UI SDK always shows a drawer in the browser's top layer, which no element can clip or position.
@@ -8,6 +9,22 @@ import type * as React from 'react';
  * `absolute` is pinned over the container's box and clipped to its rounded corners, and follows
  * it as it moves or resizes.
  */
+export function attachContainer(
+  content: HTMLElement,
+  container: Container | null | undefined,
+  overlayRef: { current: HTMLElement | null },
+) {
+  const box = boxOf(container);
+  if (!(box instanceof HTMLElement)) return;
+  const framesContent = wantsContainerBox(content);
+  return frameToContainer(box, () => {
+    const overlay = overlayRef.current;
+    return [
+      framesContent ? viewportOf(content) ?? content.parentElement : null,
+      overlay && (overlay.hasAttribute(FRAMED) || wantsContainerBox(overlay)) ? overlay : null,
+    ];
+  });
+}
 
 /** Whether an element's own CSS places it `absolute`, before Vaul's reset of the drawer's. */
 export function wantsContainerBox(el: HTMLElement) {
@@ -18,6 +35,7 @@ export function wantsContainerBox(el: HTMLElement) {
 }
 
 const FRAMED = 'data-vaul-framed';
+const DIMENSIONS = ['top', 'left', 'width', 'height'] as const;
 
 export function frameToContainer(container: HTMLElement, elements: () => Array<HTMLElement | null | undefined>) {
   const view = container.ownerDocument.defaultView ?? window;
@@ -33,10 +51,7 @@ export function frameToContainer(container: HTMLElement, elements: () => Array<H
     framed = next;
     for (const el of next) {
       el.setAttribute(FRAMED, '');
-      el.style.setProperty('--vaul-frame-top', `${rect.top}px`);
-      el.style.setProperty('--vaul-frame-left', `${rect.left}px`);
-      el.style.setProperty('--vaul-frame-width', `${rect.width}px`);
-      el.style.setProperty('--vaul-frame-height', `${rect.height}px`);
+      for (const key of DIMENSIONS) el.style.setProperty(`--vaul-frame-${key}`, `${rect[key]}px`);
       el.style.setProperty('--vaul-frame-radius', radius);
     }
   };
@@ -47,42 +62,81 @@ export function frameToContainer(container: HTMLElement, elements: () => Array<H
   update();
   const resize = new ResizeObserver(schedule);
   resize.observe(container);
-  view.addEventListener('resize', schedule);
-  view.addEventListener('scroll', schedule, { capture: true, passive: true });
+  const { on, abort } = eventGroup(view);
+  on(view, 'resize', schedule);
+  on(
+    view,
+    'scroll',
+    (event) => {
+      // A scroll inside the drawer cannot move the container. Avoid measuring
+      // and rewriting its frame on every native scroll sample.
+      if (!(event.target instanceof Element) || containsDeep(event.target, container)) schedule();
+    },
+    { capture: true },
+  );
 
   return () => {
     view.cancelAnimationFrame(frame);
     resize.disconnect();
-    view.removeEventListener('resize', schedule);
-    view.removeEventListener('scroll', schedule, true);
+    abort();
     framed.forEach(unframe);
   };
 }
 
 function unframe(el: HTMLElement) {
   el.removeAttribute(FRAMED);
-  ['top', 'left', 'width', 'height', 'radius'].forEach((key) => el.style.removeProperty(`--vaul-frame-${key}`));
+  [...DIMENSIONS, 'radius'].forEach((key) => el.style.removeProperty(`--vaul-frame-${key}`));
 }
 
-type Side = 'top' | 'right' | 'bottom' | 'left';
-const CROSS: Record<Side, [Side, Side]> = {
-  top: ['left', 'right'],
-  bottom: ['left', 'right'],
-  left: ['top', 'bottom'],
-  right: ['top', 'bottom'],
-};
+export type InlineStyle = Partial<Record<DrawerDirection | 'position' | 'inset', string | number>>;
 
-const OPPOSITE: Record<Side, Side> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+export function attachInsets(
+  content: HTMLElement,
+  direction: DrawerDirection,
+  container: Container | null | undefined,
+  inlineStyle: () => InlineStyle | undefined,
+) {
+  let restore = keepInsets(content, direction, inlineStyle());
+  if (!restore) return;
+  // Measured again on resize, for responsive offsets like `md:right-8`.
+  let frame = 0;
+  const onResize = () => {
+    cancelAnimationFrame(frame);
+    if (content.parentElement?.hasAttribute('data-vaul-keyboard-frame')) return;
+    frame = requestAnimationFrame(() => {
+      restore?.();
+      restore = keepInsets(content, direction, inlineStyle());
+    });
+  };
+  window.addEventListener('resize', onResize);
+  // And when a container resizes, for percentages of it.
+  const box = boxOf(container);
+  const observer =
+    box instanceof HTMLElement && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+  if (box instanceof HTMLElement) observer?.observe(box);
+  return () => {
+    window.removeEventListener('resize', onResize);
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    restore?.();
+  };
+}
+
+const OPPOSITE: Record<DrawerDirection, DrawerDirection> = {
+  top: 'bottom',
+  bottom: 'top',
+  left: 'right',
+  right: 'left',
+};
 
 /**
  * v1 drawers were placed by their own `position: fixed` and insets, so a floating drawer like
  * `fixed bottom-8 right-8 w-[400px]` sat 32px off the bottom and right edges. Vaul's stylesheet
  * resets those insets so UI SDK's viewport can place the drawer; this carries them over as
  * margins instead: the gap from the edge the drawer comes from, and its offsets along that edge.
- * `inline` is the drawer's own `style`. Returns a function that puts the element's own margins back, or `null` when the drawer isn't
- * placed by insets at all.
+ * `inline` is the drawer's own `style`. Returns a cleanup when there are offsets to track.
  */
-export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSProperties = {}): (() => void) | null {
+export function keepInsets(el: HTMLElement, side: DrawerDirection, inline: InlineStyle = {}): (() => void) | null {
   // Without a layout box, computed insets keep `auto` instead of resolving to pixels. A hidden
   // shallow copy is measured, with the same classes and inline style in the same place, because
   // hiding the drawer itself would restart every CSS animation inside it.
@@ -102,30 +156,40 @@ export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSPropert
   el.after(copy);
   const style = getComputedStyle(copy);
   const placed = style.position === 'fixed' || style.position === 'absolute';
+  const autoMargin = (key: DrawerDirection) => style.getPropertyValue(`margin-${key}`) === 'auto';
+  const ownMargin = autoMargin('bottom') ? '0px' : style.marginBottom;
+  // Native scrolling needs the bottom margin even without positioned insets.
+  // Track it across breakpoints and restore the original style on close.
+  if (!placed) {
+    copy.remove();
+    if (side !== 'bottom') return null;
+    const restore = snapshotStyles(el, ['--vaul-gap']);
+    el.style.setProperty('--vaul-gap', ownMargin);
+    return restore;
+  }
   const insets = { top: style.top, right: style.right, bottom: style.bottom, left: style.left };
   const vertical = side === 'top' || side === 'bottom';
   // Unresolved too, so `auto` still shows: a drawer centered with auto margins, or sized by both insets.
-  const centered = vertical
-    ? style.marginLeft === 'auto' && style.marginRight === 'auto'
-    : style.marginTop === 'auto' && style.marginBottom === 'auto';
+  const [start, end] = vertical ? (['left', 'right'] as const) : (['top', 'bottom'] as const);
+  const centered = autoMargin(start) && autoMargin(end);
   const sizedByInsets = (vertical ? style.height : style.width) === 'auto';
   const crossSizedByInsets = (vertical ? style.width : style.height) === 'auto';
   const minimum = vertical ? style.minHeight : style.minWidth;
   // An auto margin on its own edge did nothing for a fixed drawer, but would push a flex item away.
-  const autoAtEdge = style.getPropertyValue(`margin-${side}`) === 'auto';
+  const autoAtEdge = autoMargin(side);
   // With `content-box`, a size leaves out padding and borders, so those come off it too.
   const contentBox = style.boxSizing === 'content-box';
-  const edges = contentBox
-    ? vertical
-      ? [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-      : [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
+  const ownEdges = contentBox
+    ? [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
     : [];
-  const ownMargin = style.marginBottom === 'auto' ? '0px' : style.marginBottom;
-  const ownEdges = [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth];
+  const edges =
+    contentBox && vertical
+      ? [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+      : ownEdges;
   // Vertical percentages resolve against the height, but vertical margins against the width, so
   // those become pixels: a probe with the inset as its height, in the same containing block.
   for (const key of ['top', 'bottom'] as const) {
-    if (!placed || !insets[key].includes('%')) continue;
+    if (!insets[key].includes('%')) continue;
     const probe = el.ownerDocument.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
     probe.style.cssText = `position:${style.position};top:0;left:0;width:0;height:${insets[key]};visibility:hidden;pointer-events:none`;
@@ -134,19 +198,10 @@ export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSPropert
     probe.remove();
   }
   copy.remove();
-  // The scroll-snap driver doesn't see a bottom margin; the stylesheet makes the gap from this.
-  const gap =
-    side === 'bottom'
-      ? placed && insets.bottom !== 'auto'
-        ? `calc(${insets.bottom} + ${ownMargin})`
-        : ownMargin
-      : '0px';
-  if (side === 'bottom') el.style.setProperty('--vaul-gap', gap);
-  if (!placed) return null;
 
   // An offset worth carrying over: not `auto` or zero.
-  const offset = (key: Side) => insets[key] !== 'auto' && insets[key] !== '0px';
-  const margins: Partial<Record<Side, string>> = {};
+  const offset = (key: DrawerDirection) => insets[key] !== 'auto' && insets[key] !== '0px';
+  const margins: Partial<Record<DrawerDirection, string>> = {};
   if (offset(side)) margins[side] = insets[side];
   else if (autoAtEdge) margins[side] = '0px';
   // With both ends set and no size of its own, the drawer spans between them, as in v1.
@@ -156,7 +211,6 @@ export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSPropert
   // A fixed drawer's margin on the far side, like the common `mt-24`, did nothing in v1, since its
   // attached edge placed it. In a flex box it would make the drawer shorter.
   else if (insets[opposite] === 'auto') margins[opposite] = '0px';
-  const [start, end] = CROSS[side];
   // Across, an offset or a single anchored side (like `right-0` on a narrow drawer) places it.
   // Auto margins on both sides keep centering it instead.
   if (!centered && (offset(start) || offset(end) || (insets[start] === 'auto') !== (insets[end] === 'auto'))) {
@@ -166,12 +220,15 @@ export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSPropert
   }
 
   const properties: Array<[string, string]> = Object.entries(margins).map(([key, value]) => [`margin-${key}`, value!]);
+  if (side === 'bottom') {
+    properties.push(['--vaul-gap', insets.bottom === 'auto' ? ownMargin : `calc(${insets.bottom} + ${ownMargin})`]);
+  }
+  const between = (parts: string[]) => `calc(100%${parts.map((value) => ` - ${value}`).join('')})`;
   if (spans) {
     properties.push(['flex-grow', '1']);
     // The scroll-snap driver's viewport is a scroller rather than a flex box.
     if (vertical && el.dataset.driver === 'scroll-snap') {
-      const less = [insets.top, insets.bottom, ...(contentBox ? ownEdges : [])];
-      properties.push(['height', `calc(100%${less.map((value) => ` - ${value}`).join('')})`]);
+      properties.push(['height', between([insets.top, insets.bottom, ...ownEdges])]);
     }
     // Without its own minimum, a flex item won't shrink below its content, so tall content would
     // push it past the top inset instead of scrolling inside it.
@@ -180,14 +237,14 @@ export function keepInsets(el: HTMLElement, side: Side, inline: React.CSSPropert
   // Centered with both sides set and no size across: as wide as the space between, as in v1, so
   // a `max-w-*` caps it, rather than shrinking to its content.
   if (centered && crossSizedByInsets && insets[start] !== 'auto' && insets[end] !== 'auto') {
-    const less = [insets[start], insets[end], ...edges].map((value) => ` - ${value}`).join('');
-    properties.push([vertical ? 'width' : 'height', `calc(100%${less})`]);
+    properties.push([vertical ? 'width' : 'height', between([insets[start], insets[end], ...edges])]);
   }
-  const before = properties.map(
-    ([property]) => [property, el.style.getPropertyValue(property), el.style.getPropertyPriority(property)] as const,
+  const restore = snapshotStyles(
+    el,
+    properties.map(([key]) => key),
   );
   for (const [property, value] of properties) el.style.setProperty(property, value);
-  return () => before.forEach(([property, value, priority]) => el.style.setProperty(property, value, priority));
+  return restore;
 }
 
 const adopted = new WeakMap<ShadowRoot, Set<string>>();

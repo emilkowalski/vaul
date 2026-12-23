@@ -2,8 +2,8 @@
   "name": "vaul",
   "version": "2.0.0-beta.0",
   "description": "Drawer component for React.",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "files": [
     "dist",
     "style.css"
@@ -17,8 +17,15 @@
   },
   "scripts": {
     "type-check": "tsc --noEmit",
-    "build": "pnpm type-check && bunchee && pnpm copy-assets",
-    "copy-assets": "cp -r ./src/style.css ./style.css",
+    "build": "pnpm type-check && bunchee && node scripts/minify.mjs",
+    "build:frameworks": "pnpm build && pnpm --filter './packages/*' -r run build",
+    "build:playground": "pnpm build:frameworks && pnpm --filter './packages/*' -r run build:demo && pnpm -C playground build",
+    "playground": "pnpm build:playground && pnpm -C playground start",
+    "type-check:frameworks": "pnpm --filter './packages/*' --filter vaul-playground -r run type-check",
+    "check:frameworks": "node scripts/check-frameworks.mjs",
+    "test:frameworks": "playwright test -c playground/playwright.config.ts",
+    "size:frameworks": "node scripts/size-frameworks.mjs",
+    "bench:frameworks": "node scripts/bench-frameworks.mjs",
     "dev": "bunchee --watch",
     "dev:test": "pnpm -r --include-workspace-root --parallel dev",
     "format": "prettier --write .",

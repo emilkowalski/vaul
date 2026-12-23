@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { swipe } from './gesture';
-import { pointerFor, waitForRest } from './helpers';
+import { pointerFor, trackDrawerSprings, waitForRest } from './helpers';
 
 /** How much of the drawer is on screen, in px. */
 async function visibleHeight(page: Page) {
@@ -50,15 +50,7 @@ test.describe('Snap points', () => {
 
   test('a controlled swipe starts one spring toward the accepted point', async ({ page }, info) => {
     const content = page.getByTestId('content');
-    const springs = await content.evaluateHandle((node) => {
-      const starts: number[] = [];
-      const animate = node.animate;
-      node.animate = function (frames, options) {
-        if (frames && !Array.isArray(frames) && frames.translate) starts.push(performance.now());
-        return animate.call(this, frames, options);
-      };
-      return starts;
-    });
+    const springs = await trackDrawerSprings(content);
     await swipe(page, content, { ...flick, at, pointer: pointerFor(info) });
     await waitForRest(content);
     await expect(page.getByTestId('active-snap-index')).toHaveText('2');
@@ -147,6 +139,7 @@ test.describe('Handle', () => {
   });
 
   test('is a labelled button when there are snap points', async ({ page }) => {
+    await expect(page.getByRole('dialog')).toHaveAccessibleName('The Hidden Details');
     await expect(page.getByRole('button', { name: 'Resize drawer' })).toBeVisible();
   });
 
@@ -182,6 +175,19 @@ test.describe('Handle', () => {
 });
 
 test.describe('Handle keyboard', () => {
+  test('the grip remains visible independently of its focus ring in forced colors', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    test.skip(!(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)), 'Requires forced colors');
+    await page.goto('/with-handle');
+    const handle = page.getByRole('button', { name: 'Resize drawer' });
+    await expect(handle).toHaveCSS('border-top-style', 'solid');
+    await expect(handle).toHaveCSS('border-top-width', '2px');
+    await expect(handle).toHaveCSS('height', '5px');
+    await handle.focus();
+    await expect(handle).toBeFocused();
+    await expect(handle).not.toHaveCSS('outline-style', 'none');
+  });
+
   test('moves between snap points with the arrow keys', async ({ page }) => {
     await page.goto('/with-handle');
     await waitForRest(page.getByTestId('content'));
@@ -304,3 +310,53 @@ test('closing a controlled snap drawer never flashes back to its first stop', as
   expect(values.length).toBeGreaterThan(2);
   expect(Math.max(...values.slice(1).map((y, i) => values[i] - y))).toBeLessThan(3);
 });
+
+test('a long sequential swipe crosses at most one stop even when the finger passes it', async ({ page }, info) => {
+  await page.goto('/with-snap-points?sequential');
+  await page.getByTestId('trigger').click();
+  const content = page.getByTestId('content');
+  await waitForRest(content);
+  for (const [dy, index] of [
+    [-480, 1],
+    [-480, 2],
+    [480, 1],
+    [480, 0],
+  ]) {
+    await swipe(page, content, { dy, duration: 130, at, pointer: pointerFor(info) });
+    await expect(page.getByTestId('active-snap-index')).toHaveText(String(index));
+    await waitForRest(content);
+    expect(await visibleHeight(page)).toBeCloseTo(
+      index === 2 ? page.viewportSize()!.height * 0.97 : index === 1 ? 355 : 148,
+      -1,
+    );
+  }
+  await expect(page.getByTestId('close-requests')).toHaveText('0');
+});
+
+for (const mode of ['focus', 'refuse-focus']) {
+  test(`Tab at a partial snap point keeps keyboard focus visible (${mode})`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', 'WebKit does not tab to buttons by default');
+    await page.goto('/with-snap-points?' + mode);
+    await page.getByTestId('trigger').click();
+    const content = page.getByTestId('content');
+    await waitForRest(content);
+    await page.getByTestId('resize-handle').focus();
+    await page.keyboard.press('Tab');
+    if (mode === 'refuse-focus') {
+      await expect(content).toBeFocused();
+      await expect(page.getByTestId('active-snap-index')).toHaveText('0');
+      return;
+    }
+    await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+    await waitForRest(content);
+    for (const [key, id] of [
+      ['', 'offscreen'],
+      ['Tab', 'close'],
+      ['Shift+Tab', 'offscreen'],
+    ]) {
+      if (key) await page.keyboard.press(key);
+      await expect(page.getByTestId(id)).toBeFocused();
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+    }
+  });
+}

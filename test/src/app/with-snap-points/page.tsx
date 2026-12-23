@@ -10,6 +10,7 @@ const unordered: (number | string)[] = [0.25, 1, 0.5];
 export default function Page() {
   const mode = typeof window !== 'undefined' ? location.search : '';
   const snapPoints = mode === '?unordered' ? unordered : standard;
+  const focusTest = mode === '?focus' || mode === '?refuse-focus';
   const [closeRequests, setCloseRequests] = useState(0);
   const [snap, setSnap] = useState<number | string | null>(snapPoints[0]);
 
@@ -25,13 +26,13 @@ export default function Page() {
         onOpenChange={(open) => {
           if (!open) setCloseRequests((count) => count + 1);
         }}
-        dismissible={mode !== '?locked'}
+        dismissible={mode !== '?locked' && mode !== '?native-locked'}
         snapToSequentialPoint={mode === '?sequential'}
         physics={mode === '?custom' ? { projectionRate: 0.99 } : undefined}
-        driver={mode === '?native-snaps' ? 'scroll-snap' : undefined}
+        driver={mode === '?native-snaps' || mode === '?native-locked' ? 'scroll-snap' : undefined}
         snapPoints={snapPoints}
         activeSnapPoint={snap}
-        setActiveSnapPoint={setSnap}
+        setActiveSnapPoint={mode === '?refuse-focus' ? undefined : setSnap}
       >
         <Drawer.Trigger asChild>
           <button data-testid="trigger">Open Drawer</button>
@@ -42,6 +43,14 @@ export default function Page() {
             data-testid="content"
             className="fixed flex flex-col bg-white border border-gray-200 border-b-none rounded-t-[10px] bottom-0 left-0 right-0 h-full max-h-[97%] mx-[-1px]"
           >
+            {focusTest && (
+              <>
+                <Drawer.Handle data-testid="resize-handle" />
+                <div className="shrink-0 h-[370px]" />
+                <input aria-label="Note" data-testid="offscreen" />
+                <Drawer.Close data-testid="close">Close</Drawer.Close>
+              </>
+            )}
             <div
               className={clsx('flex flex-col max-w-md mx-auto w-full p-4 pt-5', {
                 'overflow-y-auto': snap === 1,
@@ -110,7 +119,9 @@ export default function Page() {
                   ></path>
                 </svg>
               </div>{' '}
-              <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              <Drawer.Title asChild>
+                <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              </Drawer.Title>
               <p className="text-sm mt-1 text-gray-600 mb-6">2 modules, 27 hours of video</p>
               <p className="text-gray-600">
                 The world of user interface design is an intricate landscape filled with hidden details and nuance. In

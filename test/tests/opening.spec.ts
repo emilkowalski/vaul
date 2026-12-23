@@ -96,3 +96,36 @@ test('Escape during entry closes from the current position', async ({ page }) =>
   expect(values).toHaveLength(1);
   expect(Math.abs(values[0] - start)).toBeLessThan(3);
 });
+
+test('a caller can animate translate independently of the drawer spring', async ({ page }) => {
+  await page.goto('/with-scaled-background');
+  await openDrawer(page);
+  const positions = await page.getByTestId('content').evaluate((node) => {
+    const animation = node.animate(
+      { translate: ['0px 900px', '0px 0px'] },
+      { duration: 500, easing: 'linear(0,0.5,1)', fill: 'both' },
+    );
+    const frames = (animation.effect as KeyframeEffect).getKeyframes().map((frame) => frame.translate);
+    animation.cancel();
+    return frames;
+  });
+  expect(positions).toHaveLength(2);
+  expect(positions[0]).toContain('900px');
+});
+
+for (const query of ['', '?native']) {
+  test(`an unrelated animation already in progress does not hold a closed drawer open ${query}`, async ({ page }) => {
+    await page.goto(`/with-scaled-background${query}`);
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    await content.evaluate(async (node) => {
+      const color = node.animate({ color: ['red', 'black'] }, 10000);
+      await color.ready;
+      // WebKit can resolve ready and run a frame at the same timestamp.
+      // Animations starting on the closing frame count as exit animations.
+      while (color.currentTime === 0) await new Promise(requestAnimationFrame);
+    });
+    await page.keyboard.press('Escape');
+    await expect(content).toHaveCount(0, { timeout: 2500 });
+  });
+}

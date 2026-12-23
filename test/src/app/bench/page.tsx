@@ -21,6 +21,7 @@ import {
  * - `scale`: `shouldScaleBackground` on the drawer.
  * - `closed=N`: N closed shadcn/ui drawers on the page, like a table with a drawer per row. They
  *   mount when `#mount` is pressed, so their cost can be measured on its own.
+ * - `retained`: leave the closed drawers mounted so form state survives.
  * - `rows=N`: rows inside the drawer.
  */
 export default function Bench() {
@@ -71,7 +72,7 @@ export default function Bench() {
         </button>
         {heavy ? <Clock /> : null}
       </header>
-      {mounted ? <ClosedDrawers count={closed} /> : null}
+      {mounted ? <ClosedDrawers count={closed} retained={params.has('retained')} /> : null}
       {heavy ? <HeavyPage /> : null}
     </div>
   );
@@ -116,7 +117,7 @@ function HeavyPage() {
   );
 }
 
-function ClosedDrawers({ count }: { count: number }) {
+function ClosedDrawers({ count, retained }: { count: number; retained: boolean }) {
   return (
     <ul className="grid gap-1 p-4">
       {Array.from({ length: count }, (_, index) => (
@@ -126,7 +127,7 @@ function ClosedDrawers({ count }: { count: number }) {
             <DrawerTrigger asChild>
               <button className="rounded border px-2">Edit</button>
             </DrawerTrigger>
-            <DrawerContent>
+            <DrawerContent forceMount={retained || undefined}>
               <DrawerHeader>
                 <DrawerTitle>Item {index + 1}</DrawerTitle>
                 <DrawerDescription>Edit it.</DrawerDescription>

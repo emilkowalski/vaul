@@ -7,28 +7,27 @@ export type AsChild = { asChild?: boolean };
 /** The `data-slot` a design system passed, like shadcn/ui's, which wins over UI SDK's own. */
 export const slotOf = (props: object) => (props as { 'data-slot'?: string })['data-slot'];
 
-function setRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
+/** Attach a React 19 ref and honor the cleanup a callback ref may return. */
+export function attachRef<T>(ref: React.Ref<T> | undefined, value: T | null): (() => void) | undefined {
+  if (!ref) return;
   if (typeof ref === 'function') {
-    return ref(value);
+    const cleanup = ref(value);
+    return typeof cleanup === 'function'
+      ? cleanup
+      : () => {
+          ref(null);
+        };
   }
-  if (ref) {
-    (ref as React.RefObject<T | null>).current = value;
-  }
+  (ref as React.RefObject<T | null>).current = value;
+  return () => {
+    (ref as React.RefObject<T | null>).current = null;
+  };
 }
 
-/** Calls every ref with the element, and every cleanup a callback ref returns. */
 export function composeRefs<T>(...refs: (React.Ref<T> | undefined)[]): React.RefCallback<T> {
   return (value) => {
-    const cleanups = refs.map((ref) => setRef(ref, value));
-    return () => {
-      cleanups.forEach((cleanup, index) => {
-        if (typeof cleanup === 'function') {
-          cleanup();
-        } else {
-          setRef(refs[index], null);
-        }
-      });
-    };
+    const cleanups = refs.map((ref) => attachRef(ref, value));
+    return () => cleanups.forEach((cleanup) => cleanup?.());
   };
 }
 
@@ -99,29 +98,6 @@ export function renderWith(
 
 export const stateAttribute = (state: AnyProps) =>
   'open' in state ? { 'data-state': state.open ? 'open' : 'closed' } : {};
-
-/**
- * Wraps an event so a handler's `preventDefault()` is recorded without touching the real
- * event, which UI SDK may have already prevented for its own reasons.
- */
-export function cancelableView<E extends Event>(event: E): [E, () => boolean] {
-  let prevented = false;
-  const view = new Proxy(event, {
-    get(target, property) {
-      if (property === 'preventDefault') {
-        return () => {
-          prevented = true;
-        };
-      }
-      if (property === 'defaultPrevented') {
-        return prevented;
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  return [view, () => prevented];
-}
 
 const subscribeToResize = (onChange: () => void) => {
   window.addEventListener('resize', onChange);
