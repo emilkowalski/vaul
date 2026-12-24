@@ -801,19 +801,40 @@ export function Root({
 }
 
 export const Overlay = React.forwardRef<HTMLDivElement, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>>(
-  function ({ ...rest }, ref) {
+  function ({ forceMount, ...rest }, ref) {
     const { overlayRef, snapPoints, onRelease, shouldFade, isOpen, modal, shouldAnimate } = useDrawerContext();
     const composedRef = useComposedRefs(ref, overlayRef);
     const hasSnapPoints = snapPoints && snapPoints.length > 0;
     const onMouseUp = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => onRelease(event), [onRelease]);
+    const [exitAnimationTimedOut, setExitAnimationTimedOut] = React.useState(false);
+
+    if (isOpen && exitAnimationTimedOut) {
+      setExitAnimationTimedOut(false);
+    }
+
+    React.useEffect(() => {
+      if (isOpen || !modal || forceMount) return;
+
+      // Radix keeps the overlay mounted until its exit animation ends, and the overlay is what
+      // holds the body scroll lock. If that `animationend` never arrives (interrupted or
+      // overridden animation, iOS Safari), the overlay and the scroll lock stay forever, so
+      // unmount it ourselves once the exit animation should have finished. In the normal case
+      // Radix unmounts it first and this never fires.
+      const timeout = setTimeout(() => {
+        setExitAnimationTimedOut(true);
+      }, TRANSITIONS.DURATION * 1000 + 100);
+
+      return () => clearTimeout(timeout);
+    }, [isOpen, modal, forceMount]);
 
     // Overlay is the component that is locking scroll, removing it will unlock the scroll without having to dig into Radix's Dialog library
-    if (!modal) {
+    if (!modal || (!isOpen && exitAnimationTimedOut)) {
       return null;
     }
 
     return (
       <DialogPrimitive.Overlay
+        forceMount={forceMount}
         onMouseUp={onMouseUp}
         ref={composedRef}
         data-vaul-overlay=""
