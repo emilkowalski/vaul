@@ -1,11 +1,15 @@
 'use client';
 
+import { useState } from 'react';
 import { Drawer } from 'vaul';
 
 export default function Page() {
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : location.search);
+  const snaps = params.has('snaps') ? [0.75, 1] : undefined;
+  const [changes, setChanges] = useState<boolean[]>([]);
   return (
     <div className="w-screen h-screen bg-white p-8 flex justify-center items-center" data-vaul-drawer-wrapper="">
-      <Drawer.Root>
+      <Drawer.Root snapPoints={snaps} shouldScaleBackground={params.has('scaled')}>
         <Drawer.Trigger asChild>
           <button data-testid="trigger">Open Drawer</button>
         </Drawer.Trigger>
@@ -41,7 +45,13 @@ export default function Page() {
                     this tweet.
                   </a>
                 </p>
-                <Drawer.NestedRoot>
+                <output hidden data-testid="nested-changes">
+                  {changes.join(',')}
+                </output>
+                <Drawer.NestedRoot
+                  snapPoints={snaps}
+                  onOpenChange={(open) => setChanges((previous) => [...previous, open])}
+                >
                   <Drawer.Trigger
                     data-testid="nested-trigger"
                     className="rounded-md mb-6 w-full bg-gray-900 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-600"

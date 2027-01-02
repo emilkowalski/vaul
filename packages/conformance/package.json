@@ -1,0 +1,57 @@
+{
+  "name": "@vaul/conformance",
+  "version": "2.0.0-beta.0",
+  "description": "The browser tests a Vaul adapter has to pass, with a command to run them.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "bin.mjs",
+    "dist"
+  ],
+  "bin": {
+    "vaul-conformance": "./bin.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./harness": {
+      "types": "./dist/harness.d.ts",
+      "default": "./dist/harness.js"
+    },
+    "./playwright": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./suite": {
+      "types": "./dist/suite.d.ts",
+      "default": "./dist/suite.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "@playwright/test": "1.65.2"
+  },
+  "peerDependencies": {
+    "@vaul/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@vaul/core": "workspace:*",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

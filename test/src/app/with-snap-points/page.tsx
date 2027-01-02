@@ -4,17 +4,36 @@ import { clsx } from 'clsx';
 import { useState } from 'react';
 import { Drawer } from 'vaul';
 
-const snapPoints = ['148px', '355px', 1];
+const standard: (number | string)[] = ['148px', '355px', 1];
+const unordered: (number | string)[] = [0.25, 1, 0.5];
 
 export default function Page() {
+  const mode = typeof window !== 'undefined' ? location.search : '';
+  const snapPoints = mode === '?unordered' ? unordered : standard;
+  const focusTest = mode === '?focus' || mode === '?refuse-focus';
+  const [closeRequests, setCloseRequests] = useState(0);
   const [snap, setSnap] = useState<number | string | null>(snapPoints[0]);
 
-  const activeSnapPointIndex = snapPoints.indexOf(snap as string);
+  const activeSnapPointIndex = snap == null ? -1 : snapPoints.indexOf(snap);
 
   return (
     <div className="w-screen h-screen bg-white p-8 flex justify-center items-center">
       <div data-testid="active-snap-index">{activeSnapPointIndex}</div>
-      <Drawer.Root snapPoints={snapPoints} activeSnapPoint={snap} setActiveSnapPoint={setSnap}>
+      <output hidden data-testid="close-requests">
+        {closeRequests}
+      </output>
+      <Drawer.Root
+        onOpenChange={(open) => {
+          if (!open) setCloseRequests((count) => count + 1);
+        }}
+        dismissible={mode !== '?locked' && mode !== '?native-locked'}
+        snapToSequentialPoint={mode === '?sequential'}
+        physics={mode === '?custom' ? { projectionRate: 0.99 } : undefined}
+        driver={mode === '?native-snaps' || mode === '?native-locked' ? 'scroll-snap' : undefined}
+        snapPoints={snapPoints}
+        activeSnapPoint={snap}
+        setActiveSnapPoint={mode === '?refuse-focus' ? undefined : setSnap}
+      >
         <Drawer.Trigger asChild>
           <button data-testid="trigger">Open Drawer</button>
         </Drawer.Trigger>
@@ -24,6 +43,14 @@ export default function Page() {
             data-testid="content"
             className="fixed flex flex-col bg-white border border-gray-200 border-b-none rounded-t-[10px] bottom-0 left-0 right-0 h-full max-h-[97%] mx-[-1px]"
           >
+            {focusTest && (
+              <>
+                <Drawer.Handle data-testid="resize-handle" />
+                <div className="shrink-0 h-[370px]" />
+                <input aria-label="Note" data-testid="offscreen" />
+                <Drawer.Close data-testid="close">Close</Drawer.Close>
+              </>
+            )}
             <div
               className={clsx('flex flex-col max-w-md mx-auto w-full p-4 pt-5', {
                 'overflow-y-auto': snap === 1,
@@ -38,9 +65,9 @@ export default function Page() {
                   aria-hidden="true"
                 >
                   <path
-                    fill-rule="evenodd"
+                    fillRule="evenodd"
                     d="M10.868 2.884c-.321-.772-1.415-.772-1.736 0l-1.83 4.401-4.753.381c-.833.067-1.171 1.107-.536 1.651l3.62 3.102-1.106 4.637c-.194.813.691 1.456 1.405 1.02L10 15.591l4.069 2.485c.713.436 1.598-.207 1.404-1.02l-1.106-4.637 3.62-3.102c.635-.544.297-1.584-.536-1.65l-4.752-.382-1.831-4.401z"
-                    clip-rule="evenodd"
+                    clipRule="evenodd"
                   ></path>
                 </svg>
                 <svg
@@ -50,9 +77,9 @@ export default function Page() {
                   aria-hidden="true"
                 >
                   <path
-                    fill-rule="evenodd"
+                    fillRule="evenodd"
                     d="M10.868 2.884c-.321-.772-1.415-.772-1.736 0l-1.83 4.401-4.753.381c-.833.067-1.171 1.107-.536 1.651l3.62 3.102-1.106 4.637c-.194.813.691 1.456 1.405 1.02L10 15.591l4.069 2.485c.713.436 1.598-.207 1.404-1.02l-1.106-4.637 3.62-3.102c.635-.544.297-1.584-.536-1.65l-4.752-.382-1.831-4.401z"
-                    clip-rule="evenodd"
+                    clipRule="evenodd"
                   ></path>
                 </svg>
                 <svg
@@ -62,9 +89,9 @@ export default function Page() {
                   aria-hidden="true"
                 >
                   <path
-                    fill-rule="evenodd"
+                    fillRule="evenodd"
                     d="M10.868 2.884c-.321-.772-1.415-.772-1.736 0l-1.83 4.401-4.753.381c-.833.067-1.171 1.107-.536 1.651l3.62 3.102-1.106 4.637c-.194.813.691 1.456 1.405 1.02L10 15.591l4.069 2.485c.713.436 1.598-.207 1.404-1.02l-1.106-4.637 3.62-3.102c.635-.544.297-1.584-.536-1.65l-4.752-.382-1.831-4.401z"
-                    clip-rule="evenodd"
+                    clipRule="evenodd"
                   ></path>
                 </svg>
                 <svg
@@ -74,9 +101,9 @@ export default function Page() {
                   aria-hidden="true"
                 >
                   <path
-                    fill-rule="evenodd"
+                    fillRule="evenodd"
                     d="M10.868 2.884c-.321-.772-1.415-.772-1.736 0l-1.83 4.401-4.753.381c-.833.067-1.171 1.107-.536 1.651l3.62 3.102-1.106 4.637c-.194.813.691 1.456 1.405 1.02L10 15.591l4.069 2.485c.713.436 1.598-.207 1.404-1.02l-1.106-4.637 3.62-3.102c.635-.544.297-1.584-.536-1.65l-4.752-.382-1.831-4.401z"
-                    clip-rule="evenodd"
+                    clipRule="evenodd"
                   ></path>
                 </svg>
                 <svg
@@ -86,13 +113,15 @@ export default function Page() {
                   aria-hidden="true"
                 >
                   <path
-                    fill-rule="evenodd"
+                    fillRule="evenodd"
                     d="M10.868 2.884c-.321-.772-1.415-.772-1.736 0l-1.83 4.401-4.753.381c-.833.067-1.171 1.107-.536 1.651l3.62 3.102-1.106 4.637c-.194.813.691 1.456 1.405 1.02L10 15.591l4.069 2.485c.713.436 1.598-.207 1.404-1.02l-1.106-4.637 3.62-3.102c.635-.544.297-1.584-.536-1.65l-4.752-.382-1.831-4.401z"
-                    clip-rule="evenodd"
+                    clipRule="evenodd"
                   ></path>
                 </svg>
               </div>{' '}
-              <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              <Drawer.Title asChild>
+                <h1 className="text-2xl mt-2 font-medium">The Hidden Details</h1>
+              </Drawer.Title>
               <p className="text-sm mt-1 text-gray-600 mb-6">2 modules, 27 hours of video</p>
               <p className="text-gray-600">
                 The world of user interface design is an intricate landscape filled with hidden details and nuance. In

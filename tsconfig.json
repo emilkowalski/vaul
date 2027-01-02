@@ -1,11 +1,13 @@
 {
   "compilerOptions": {
-    "jsx": "react",
-    "target": "es2018",
-    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "target": "es2020",
+    "module": "esnext",
+    "moduleResolution": "bundler",
     "esModuleInterop": true,
-    "lib": ["es2015", "dom"],
+    "skipLibCheck": true,
+    "lib": ["es2022", "dom", "dom.iterable"],
     "strict": true
   },
-  "include": ["src"],
+  "include": ["src"]
 }

@@ -1,3 +1,5 @@
 packages:
   - '.'
   - 'test'
+  - 'packages/*'
+  - 'playground'

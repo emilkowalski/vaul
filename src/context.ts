@@ -1,75 +1,56 @@
-import React from 'react';
-import { DrawerDirection } from './types';
+import * as React from 'react';
+import type { DismissHandlers } from './dismiss';
+import type { DragCallbacks } from './drag-callbacks';
+import type { Container, DialogProps, DrawerDirection, SnapPoint } from './types';
 
-interface DrawerContextValue {
-  drawerRef: React.RefObject<HTMLDivElement>;
-  overlayRef: React.RefObject<HTMLDivElement>;
-  onPress: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onRelease: (event: React.PointerEvent<HTMLDivElement> | null) => void;
-  onDrag: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onNestedDrag: (event: React.PointerEvent<HTMLDivElement>, percentageDragged: number) => void;
-  onNestedOpenChange: (o: boolean) => void;
-  onNestedRelease: (event: React.PointerEvent<HTMLDivElement>, open: boolean) => void;
-  dismissible: boolean;
-  isOpen: boolean;
-  isDragging: boolean;
-  keyboardIsOpen: React.MutableRefObject<boolean>;
-  snapPointsOffset: number[] | null;
-  snapPoints?: (number | string)[] | null;
-  activeSnapPointIndex?: number | null;
-  modal: boolean;
-  shouldFade: boolean;
-  activeSnapPoint?: number | string | null;
-  setActiveSnapPoint: (o: number | string | null) => void;
-  closeDrawer: () => void;
-  openProp?: boolean;
-  onOpenChange?: (o: boolean) => void;
+/** What `Drawer.Root` tells its parts. */
+export type DrawerContextValue = {
+  controller: DialogProps['controller'];
   direction: DrawerDirection;
-  shouldScaleBackground: boolean;
-  setBackgroundColorOnScale: boolean;
-  noBodyStyles: boolean;
-  handleOnly?: boolean;
-  container?: HTMLElement | null;
-  autoFocus?: boolean;
-  shouldAnimate?: React.RefObject<boolean>;
-}
+  /**
+   * A left or right drawer moved by native scrolling on iOS, which UI SDK only does for bottom
+   * drawers: its viewport is turned on its side, and the drawer turned back upright inside it.
+   */
+  sideways: boolean;
+  snapPoints: SnapPoint[] | undefined;
+  /** How far to project a flick from the highest stop, in ms. Zero keeps normal snapping. */
+  flickProjection: number;
+  customPhysics: boolean;
+  handleOnly: boolean;
+  autoFocus: boolean;
+  dismissible: boolean;
+  modal: boolean | 'trap-focus';
+  open: boolean;
+  /** Includes the exit animation, until the primitive reports completion. */
+  present: boolean;
+  container: Container | null | undefined;
+  /** The overlay element, which follows a `container` with the drawer. */
+  overlayRef: React.RefObject<HTMLElement | null>;
+  /** Whether the overlay dims the page at the current snap point. */
+  overlayDimmed: boolean;
+  dismissHandlers: React.RefObject<DismissHandlers>;
+  setPortalContainer: (container: Container | null | undefined) => void;
+  drag: React.RefObject<DragCallbacks>;
+};
 
-export const DrawerContext = React.createContext<DrawerContextValue>({
-  drawerRef: { current: null },
-  overlayRef: { current: null },
-  onPress: () => {},
-  onRelease: () => {},
-  onDrag: () => {},
-  onNestedDrag: () => {},
-  onNestedOpenChange: () => {},
-  onNestedRelease: () => {},
-  openProp: undefined,
-  dismissible: false,
-  isOpen: false,
-  isDragging: false,
-  keyboardIsOpen: { current: false },
-  snapPointsOffset: null,
-  snapPoints: null,
-  handleOnly: false,
-  modal: false,
-  shouldFade: false,
-  activeSnapPoint: null,
-  onOpenChange: () => {},
-  setActiveSnapPoint: () => {},
-  closeDrawer: () => {},
-  direction: 'bottom',
-  shouldAnimate: { current: true },
-  shouldScaleBackground: false,
-  setBackgroundColorOnScale: true,
-  noBodyStyles: false,
-  container: null,
-  autoFocus: false,
-});
+export const DrawerContext = React.createContext<DrawerContextValue | null>(null);
 
-export const useDrawerContext = () => {
+export function useDrawerContext(part: string) {
   const context = React.useContext(DrawerContext);
   if (!context) {
-    throw new Error('useDrawerContext must be used within a Drawer.Root');
+    throw new Error(`Vaul: <Drawer.${part}> must be used inside <Drawer.Root>.`);
   }
   return context;
-};
+}
+
+/**
+ * How many levels of a drawer stack scale the page: `null` outside a drawer, zero for a stack
+ * that doesn't scale it.
+ */
+export const BackgroundDepthContext = React.createContext<number | null>(null);
+
+/** Whether `Drawer.Portal` keeps the content mounted while closed. */
+export const PortalContext = React.createContext<{ forceMount: boolean }>({ forceMount: false });
+
+/** The drawers this one is opened from inside, closest first. */
+export const ParentsContext = React.createContext<Array<React.RefObject<HTMLDivElement | null>>>([]);

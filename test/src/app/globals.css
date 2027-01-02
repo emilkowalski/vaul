@@ -16,3 +16,27 @@ a {
   text-underline-offset: 2px;
   text-decoration: underline;
 }
+
+/* What tailwindcss-animate / tw-animate-css generate for shadcn's overlay classes. */
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+  }
+}
+@keyframes exit {
+  to {
+    opacity: var(--tw-exit-opacity, 1);
+  }
+}
+.data-\[state\=open\]\:animate-in[data-state='open'] {
+  animation: enter 150ms;
+}
+.data-\[state\=closed\]\:animate-out[data-state='closed'] {
+  animation: exit 150ms;
+}
+.data-\[state\=open\]\:fade-in-0[data-state='open'] {
+  --tw-enter-opacity: 0;
+}
+.data-\[state\=closed\]\:fade-out-0[data-state='closed'] {
+  --tw-exit-opacity: 0;
+}

@@ -28,10 +28,9 @@ function DirectionalDrawer({
             'right-0 top-0 bottom-0 w-[300px] h-full': direction === 'right',
           })}
         >
-          <Drawer.Close data-testid="drawer-close">Close</Drawer.Close>
-          <button data-testid="controlled-close" className="text-2xl">
+          <Drawer.Close data-testid="drawer-close" className="h-14 shrink-0 text-2xl">
             Close
-          </button>
+          </Drawer.Close>
           <div className="p-4 bg-white rounded-t-[10px] flex-1">
             <div className="mx-auto w-12 h-1.5 flex-shrink-0 rounded-full bg-zinc-300 mb-8" />
             <div className="max-w-md mx-auto">
