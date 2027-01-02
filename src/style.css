@@ -38,6 +38,19 @@
   box-sizing: border-box !important;
   padding-bottom: 120px !important;
 }
+/* Where a drawer let go of may go to. See `followFinger`. */
+[data-slot='drawer-viewport'][data-vaul-aim]::before,
+[data-slot='drawer-viewport'][data-vaul-aim='either']::after {
+  content: '';
+  position: absolute;
+  top: var(--vaul-aim);
+  width: 1px;
+  height: 1px;
+  scroll-snap-align: start;
+}
+[data-slot='drawer-viewport'][data-vaul-aim='either']::after {
+  top: var(--vaul-aim-or);
+}
 /* Pulled past open, the drawer stretches with Vaul's friction (`stretchPastOpen`), not the
    browser's. Non-dismissible drawers keep it: UI SDK reports a dismiss attempt from its bounce. */
 [data-slot='drawer-viewport']:has([data-driver='scroll-snap']):not(:has([data-vaul-non-dismissible])) {
@@ -68,24 +81,49 @@
     overscroll-behavior-y: auto;
   }
 }
+/* There's nothing to hand a pull on to at the end of a list in an open drawer (`bounceAtEnd`), nor up
+   or down in a side drawer. Passed on anyway it goes nowhere, and the list doesn't bounce either.
+   Important, as UI SDK lets every scroll area chain with an inline style. */
+:where([data-vaul-drawer] [data-vaul-at-end], [data-vaul-axis] [data-vaul-drawer] *) {
+  overscroll-behavior-y: contain !important;
+}
 /* WebKit won't pan a pointer-transparent scrollport, even if its child accepts touches.
    Limit hit testing to the visible sheet, following its compositor scroll position. */
 @supports (animation-timeline: scroll(self)) {
   @keyframes vaul-hit-area {
     from {
-      clip-path: inset(var(--vaul-scroll-start) 0 0);
+      clip-path: inset(var(--vaul-scroll-start) var(--vaul-clip-right, 0) 0 var(--vaul-clip-left, 0));
     }
     to {
-      clip-path: inset(calc(var(--vaul-scroll-start) - var(--vaul-scroll-range)) 0 0);
+      clip-path: inset(
+        calc(var(--vaul-scroll-start) - var(--vaul-scroll-range)) var(--vaul-clip-right, 0) 0 var(--vaul-clip-left, 0)
+      );
     }
   }
   [data-slot='drawer-viewport'][data-vaul-clip]:has(> [data-interactive][data-open]) {
     pointer-events: auto !important;
+  }
+  /* It can be painted a frame or two behind the scroll, and would then cut off the top of the
+     sheet. A touch keeps the target it landed on, so it's only there while the sheet is at rest. */
+  [data-slot='drawer-viewport'][data-vaul-clip='']:not([data-vaul-held], [data-vaul-settling]):has(
+      > [data-interactive][data-open]
+    ) {
     animation: vaul-hit-area linear both;
     animation-timeline: scroll(self);
     /* A tall sheet can scroll farther than its last stop. Keep the clip moving
        one pixel per pixel of scroll, even when that stop is only partway up. */
     animation-range-end: var(--vaul-scroll-range);
+  }
+  /* With a single place to rest, the page is usable again as soon as the finger is gone. Until the
+     drawer is back, there's room for it to have been stretched. */
+  [data-slot='drawer-viewport'][data-vaul-clip='still']:not([data-vaul-held='']):has(> [data-interactive][data-open]) {
+    clip-path: inset(
+      calc(var(--vaul-scroll-start) - var(--vaul-scroll-range) - var(--vaul-clip-room, 0px)) var(--vaul-clip-right, 0) 0
+        var(--vaul-clip-left, 0)
+    );
+  }
+  [data-slot='drawer-viewport'][data-vaul-held='free'] {
+    --vaul-clip-room: 36px;
   }
 }
 /* The keyboard is followed in `keyboard.ts`, without resizing the drawer. */
@@ -102,6 +140,11 @@
 }
 :where([data-driver='scroll-snap'] [data-vaul-no-drag]:not([data-vaul-no-drag='false'])) {
   touch-action: pan-x;
+}
+/* Until the code that moves the drawer has loaded, the overlay would be fully dimmed, then start over
+   from clear. UI SDK makes it a popover as it takes over. */
+[data-vaul-overlay]:not([popover]) {
+  visibility: hidden;
 }
 /* An authored display rule such as flex otherwise overrides the browser's
    hidden attribute on retained content. */
@@ -185,6 +228,11 @@
   box-shadow: 120px 0px var(--vaul-fill), 240px 0px var(--vaul-fill), 360px 0px var(--vaul-fill),
     480px 0px var(--vaul-fill);
 }
+/* Seen or not, the shadows make the drawer's layer 480px taller. Vaul's own stretch stays within the
+   120px above, so only the browser's needs them, and a keyboard that's gone before the drawer is. */
+:where([data-vaul-drawer]:not([data-vaul-non-dismissible], [data-vaul-fill-below]))::after {
+  box-shadow: none;
+}
 
 /* Plain attribute selectors, like v1: with snap points the handle is a <button>, and resets such as
    Tailwind's preflight (button { background-color: transparent }) must not erase it. */
@@ -204,6 +252,8 @@
   appearance: none;
   cursor: grab;
   transition: opacity 150ms ease;
+  /* Safari would paint the whole drawer again as the handle fades, which is as a drag starts. */
+  will-change: opacity;
 }
 
 [data-vaul-drawer][data-dragging] [data-vaul-handle] {
@@ -337,10 +387,27 @@
   --vaul-stack: var(--vaul-side-stack);
   pointer-events: auto;
 }
+/* Goes no further down than the panel, which would have all of it styled on each frame. */
+[data-vaul-upright] > [data-vaul-drawer] > * {
+  --vaul-side-stack: initial;
+}
 
 /* How far the page behind is stepped back, for the root drawer and for nested ones. Outlets
    animate these numbers and the page's transform is written in terms of them; see background.tsx.
    They're separate because WebKit can't safely share a page layer between native scroll timelines. */
+/* Inherited, they'd have everything in a drawer styled again on each frame it steps back. Don't
+   register the ones passed down (`--vaul-aim`, `--vaul-side-stack`) and have them `inherit`:
+   Safari doesn't follow those when they change. */
+@property --vaul-stack {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@property --vaul-nested-scale {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
 @property --vaul-page-expand {
   syntax: '<number>';
   inherits: false;

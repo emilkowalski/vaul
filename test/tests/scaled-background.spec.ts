@@ -86,7 +86,7 @@ test.describe('Scaled background', () => {
     }
     await expect(page.getByTestId('content')).toBeHidden();
     await expect.poll(() => wrapper.evaluate((el) => el.style.transform)).toBe('');
-    expect(await page.evaluate(() => document.body.style.background)).toBe(before);
+    await expect.poll(() => page.evaluate(() => document.body.style.background)).toBe(before);
   });
 
   test('cleans up after closing', async ({ page }) => {
@@ -97,7 +97,32 @@ test.describe('Scaled background', () => {
     await expect(page.getByTestId('content')).toBeHidden();
     await expect.poll(() => wrapper.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
     await expect.poll(() => wrapper.evaluate((el) => el.getAttribute('style') ?? '')).toBe('');
-    expect(await page.locator('body').evaluate((el) => el.style.background)).toBe(bodyBackground);
+    await expect.poll(() => page.locator('body').evaluate((el) => el.style.background)).toBe(bodyBackground);
+  });
+
+  test('on iOS the body’s color changes once more after it closes, so Safari looks at it again', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'webkit', 'For the status bar of iOS Safari');
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+    await page.reload();
+    await openDrawer(page);
+    const colors = await page.evaluateHandle(() => {
+      const seen: [string, boolean][] = [];
+      new MutationObserver(() => {
+        const color = getComputedStyle(document.body).backgroundColor;
+        if (color !== seen.at(-1)?.[0]) seen.push([color, !!document.querySelector('[data-vaul-overlay]')]);
+      }).observe(document.body, { attributes: true, attributeFilter: ['style'] });
+      return seen;
+    });
+    await page.keyboard.press('Escape');
+    await expect.poll(() => colors.evaluate((seen) => seen.length)).toBe(3);
+    const [own, nudge, last] = await colors.jsonValue();
+    expect(nudge![1]).toBe(false);
+    // One step from white.
+    expect(nudge![0]).toMatch(/0\.996/);
+    expect(last![0]).toBe(own![0]);
   });
 
   for (const direction of ['top', 'left', 'right'] as const) {

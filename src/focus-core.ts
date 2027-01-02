@@ -176,6 +176,7 @@ function firstFocusable(container: HTMLElement | null) {
 
 /** Keep keyboard focus visible even when the owner refuses a larger snap point. */
 export function revealFocus(content: HTMLElement, controller: DrawerController, largest: SnapPoint) {
+  const point = toPrimitive(largest) as PrimitiveSnapPoint;
   let visibility: IntersectionObserver | undefined;
   let visible = false;
   const stop = () => {
@@ -202,6 +203,8 @@ export function revealFocus(content: HTMLElement, controller: DrawerController, 
           if (entry.isIntersecting) visible = true;
           else if (
             visible &&
+            // WebKit can report the old, clipped position once more after expansion was accepted.
+            controller.getSnapPoint() !== point &&
             entry.boundingClientRect.top >= content.ownerDocument.documentElement.clientHeight &&
             deepActiveElement(content.ownerDocument) === entry.target
           ) {
@@ -218,7 +221,6 @@ export function revealFocus(content: HTMLElement, controller: DrawerController, 
     const rect = target.getBoundingClientRect();
     if (rect.top >= frame.top && rect.left >= frame.left && rect.right <= frame.right && rect.bottom <= frame.bottom)
       return;
-    const point = toPrimitive(largest) as PrimitiveSnapPoint;
     if (controller.getSnapPoint() === point) return;
     controller.setSnapPoint(point, { event });
     // If the owner declined expansion, keep focus on a visible part of the sheet.

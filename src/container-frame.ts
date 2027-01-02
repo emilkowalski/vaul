@@ -1,5 +1,6 @@
 import type { Container, DrawerDirection } from './core-types';
 import { boxOf, containsDeep, eventGroup, snapshotStyles, viewportOf } from './dom';
+import { riseFromGap } from './spring-keyframes';
 
 /**
  * UI SDK always shows a drawer in the browser's top layer, which no element can clip or position.
@@ -98,6 +99,7 @@ export function attachInsets(
 ) {
   let restore = keepInsets(content, direction, inlineStyle());
   if (!restore) return;
+  riseFromGap(content);
   // Measured again on resize, for responsive offsets like `md:right-8`.
   let frame = 0;
   const onResize = () => {
@@ -157,12 +159,13 @@ export function keepInsets(el: HTMLElement, side: DrawerDirection, inline: Inlin
   const style = getComputedStyle(copy);
   const placed = style.position === 'fixed' || style.position === 'absolute';
   const autoMargin = (key: DrawerDirection) => style.getPropertyValue(`margin-${key}`) === 'auto';
-  const ownMargin = autoMargin('bottom') ? '0px' : style.marginBottom;
-  // Native scrolling needs the bottom margin even without positioned insets.
+  const own = side === 'top' ? 'top' : 'bottom';
+  const ownMargin = autoMargin(own) ? '0px' : style.getPropertyValue(`margin-${own}`);
+  // Native scrolling needs the margin at its edge even without positioned insets.
   // Track it across breakpoints and restore the original style on close.
   if (!placed) {
     copy.remove();
-    if (side !== 'bottom') return null;
+    if (side !== own) return null;
     const restore = snapshotStyles(el, ['--vaul-gap']);
     el.style.setProperty('--vaul-gap', ownMargin);
     return restore;
@@ -220,8 +223,8 @@ export function keepInsets(el: HTMLElement, side: DrawerDirection, inline: Inlin
   }
 
   const properties: Array<[string, string]> = Object.entries(margins).map(([key, value]) => [`margin-${key}`, value!]);
-  if (side === 'bottom') {
-    properties.push(['--vaul-gap', insets.bottom === 'auto' ? ownMargin : `calc(${insets.bottom} + ${ownMargin})`]);
+  if (side === own) {
+    properties.push(['--vaul-gap', insets[own] === 'auto' ? ownMargin : `calc(${insets[own]} + ${ownMargin})`]);
   }
   const between = (parts: string[]) => `calc(100%${parts.map((value) => ` - ${value}`).join('')})`;
   if (spans) {

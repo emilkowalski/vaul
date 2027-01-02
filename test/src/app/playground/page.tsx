@@ -1558,7 +1558,7 @@ function Tuning() {
         <Sheet trigger={<Open>Scroll-snap</Open>} title="Native scrolling" driver="scroll-snap" className="h-[70%]">
           <Filler paragraphs={6} />
         </Sheet>
-        <Sheet trigger={<Open>Pointer</Open>} title="Pointer driver" className="h-[70%]">
+        <Sheet trigger={<Open>Pointer</Open>} title="Pointer driver" driver="pointer" className="h-[70%]">
           <Filler paragraphs={6} />
         </Sheet>
       </Scenario>

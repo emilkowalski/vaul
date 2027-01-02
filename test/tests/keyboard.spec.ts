@@ -955,6 +955,37 @@ for (const query of ['', '?native']) {
       await expect(page.locator('[data-vaul-drawer][data-open]')).toHaveCount(0);
     });
 
+    test('reopening on the way down from the keyboard keeps the drawer in view', async ({ page }, testInfo) => {
+      test.skip(!testInfo.project.name.startsWith('iphone'), 'iOS lowers the drawer and closes it in one motion');
+      const content = await open(page, 'Input at the bottom', query);
+      const rest = (await content.boundingBox())!.y;
+      await content.locator('input').tap();
+      await keyboard(page, KEYBOARD);
+      await expect.poll(() => bottomOf(content)).toBeLessThan(page.viewportSize()!.height - KEYBOARD + 1);
+      await waitForRest(content);
+      const trigger = page
+        .locator('div.rounded-xl')
+        .filter({
+          has: page.getByRole('heading', { name: 'Input at the bottom', exact: true, includeHidden: true }),
+        })
+        .locator('button')
+        .last();
+      const jump = await trigger.evaluate(async (button: HTMLElement) => {
+        const el = document.querySelector<HTMLElement>('[data-vaul-drawer][data-open]')!;
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await new Promise(requestAnimationFrame);
+        (window as any).keyboard(0);
+        await new Promise((resolve) => setTimeout(resolve, 75));
+        const before = el.getBoundingClientRect().top;
+        button.click();
+        await new Promise(requestAnimationFrame);
+        return el.getBoundingClientRect().top - before;
+      });
+      expect(Math.abs(jump)).toBeLessThan(110);
+      await waitForRest(content);
+      await expect.poll(async () => Math.abs((await content.boundingBox())!.y - rest)).toBeLessThan(2);
+    });
+
     test('a field tapped as the drawer opens stays under the finger', async ({ page }) => {
       await page.goto(`/playground${query}`);
       await page.waitForLoadState('networkidle');

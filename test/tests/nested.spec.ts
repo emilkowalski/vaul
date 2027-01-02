@@ -104,6 +104,109 @@ test('a nested flick brings the parent forward in step with the child', async ({
   expect(Math.max(...differences)).toBeLessThan(0.06);
 });
 
+test('the drawers below step back in the same frame a new one rises', async ({ page }) => {
+  await page.goto('/playground?native&clean#nesting');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#nesting div.rounded-xl').filter({ hasText: 'Scaled background + nested' }).last();
+  await card.getByRole('button', { name: 'Open' }).click();
+  const drawers = page.locator('[data-vaul-drawer][data-open]');
+  await waitForRest(drawers.first());
+  await page.getByRole('button', { name: 'Open child', exact: true }).click();
+  await waitForRest(drawers.nth(1));
+  // Seek the opening rather than sample it live, so a slow frame can't hide a late start.
+  const samples = await page.getByRole('button', { name: 'Open grandchild' }).evaluate(async (trigger: HTMLElement) => {
+    trigger.click();
+    const frame = () => new Promise(requestAnimationFrame);
+    let child: HTMLElement | undefined;
+    let slide: Animation | undefined;
+    while (!slide) {
+      await frame();
+      child = Array.from(document.querySelectorAll<HTMLElement>('[data-vaul-drawer][data-open]'))[2];
+      slide = child?.getAnimations().find((a) => (a.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+    }
+    const parents = Array.from(document.querySelectorAll<HTMLElement>('[data-vaul-drawer][data-open]')).slice(0, 2);
+    const end = slide.effect!.getComputedTiming().endTime;
+    const together = document
+      .getAnimations()
+      .filter((a) => a.timeline === document.timeline && a.effect?.getComputedTiming().endTime === end);
+    together.forEach((a) => a.pause());
+    const top = () => child!.getBoundingClientRect().top;
+    const seek = (time: number) => together.forEach((a) => (a.currentTime = time));
+    seek(0);
+    const from = Math.min(top(), innerHeight);
+    seek(Number(end) - 0.01);
+    const to = top();
+    return [16, 32, 64, 128, 256].map((time) => {
+      seek(time);
+      return {
+        shown: (from - top()) / (from - to),
+        stacks: parents.map((el) => Number(getComputedStyle(el).getPropertyValue('--drawer-stack')) % 1),
+      };
+    });
+  });
+  expect(samples[0]!.shown).toBeGreaterThan(0.01);
+  for (const { shown, stacks } of samples) {
+    for (const stack of stacks) expect(Math.abs(stack - shown)).toBeLessThan(0.015);
+  }
+});
+
+test('iOS moves the page and the drawers below off the main thread, also when two close in a row', async ({
+  page,
+}, info) => {
+  test.skip(!info.project.name.startsWith('iphone'));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+  await page.goto('/playground?native&clean#nesting');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#nesting div.rounded-xl').filter({ hasText: 'Scaled background + nested' }).last();
+  await card.getByRole('button', { name: 'Open' }).click();
+  const drawers = page.locator('[data-vaul-drawer][data-open]');
+  await waitForRest(drawers.first());
+  await page.getByRole('button', { name: 'Open child', exact: true }).click();
+  await waitForRest(drawers.nth(1));
+  await page.getByRole('button', { name: 'Open grandchild' }).click();
+  await waitForRest(drawers.nth(2));
+  const results = await page.evaluate(async () => {
+    const wrapper = document.querySelector<HTMLElement>('[data-vaul-drawer-wrapper]')!;
+    const root = document.querySelector<HTMLElement>('[data-vaul-drawer][data-open]')!;
+    const close = async () => {
+      const count = document.querySelectorAll('[data-vaul-drawer][data-open]').length;
+      const target = document.activeElement ?? document.body;
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      while (document.querySelectorAll('[data-vaul-drawer][data-open]').length === count) {
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    // What moves an element without the main thread, and how far that is from where its variable has it.
+    const check = (el: HTMLElement, property: 'transform' | 'scale') => {
+      const moving = el.getAnimations().filter((a) => {
+        const [frame] = (a.effect as KeyframeEffect).getKeyframes();
+        return a.timeline === document.timeline && frame?.[property] && frame[property] !== 'none';
+      });
+      const effect = moving.at(-1)?.effect as KeyframeEffect | undefined;
+      if (!effect) return { moving: 0, difference: Infinity };
+      moving.at(-1)!.pause();
+      moving.at(-1)!.currentTime = 80;
+      const numbers = () =>
+        getComputedStyle(el)
+          [property].match(/-?[\d.]+/g)!
+          .map(Number);
+      const shown = numbers();
+      const frames = effect.getKeyframes();
+      const variable = Object.keys(frames[0]!).find((key) => key.startsWith('--'))!;
+      effect.setKeyframes({ [variable]: frames.map((frame) => String(frame[variable])) });
+      const difference = Math.max(...numbers().map((value, index) => Math.abs(value - shown[index]!)));
+      return { moving: moving.length, difference };
+    };
+    await close();
+    await close();
+    return [check(root, 'transform'), check(wrapper, 'scale')];
+  });
+  for (const { moving, difference } of results) {
+    expect(moving).toBeGreaterThan(0);
+    expect(difference).toBeLessThan(0.25);
+  }
+});
+
 test('opening level three never flashes the initial drawer back to one step', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'Native scroll timeline');
   await page.goto('/playground?native&clean#nesting');

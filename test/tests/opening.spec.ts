@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForRest } from '../../packages/conformance/src/gestures';
 import { openDrawer } from './helpers';
 
 /** Records the springs started on the drawer, its overlay and the scaled page. */
@@ -60,6 +61,69 @@ for (const query of ['', '?native']) {
   });
 }
 
+for (const [edge, query] of [
+  ['bottom', ''],
+  ['bottom', '?native'],
+  ['top', '?native'],
+  ['top', ''],
+  ['left', ''],
+  ['right', ''],
+] as const) {
+  test(`a floating drawer starts out of sight, gap included, from the ${edge} ${query}`, async ({ page }, testInfo) => {
+    test.skip(edge === 'top' && !!query && !testInfo.project.use.hasTouch, 'Top drawers only scroll natively on iOS');
+    if (edge === 'top' && query) {
+      await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+    }
+    await page.goto(`/with-scaled-background${query}`);
+    // More than the 120px below the screen or 32px to either side that UI SDK starts from.
+    const inset =
+      edge === 'left' || edge === 'right' ? 'left: auto; right: auto; width' : 'top: auto; bottom: auto; height';
+    await page.addStyleTag({
+      content: `[data-vaul-drawer].fixed { ${inset}: 180px; ${edge}: 160px; }`,
+    });
+    if (edge !== 'bottom') await page.locator('select').selectOption(edge);
+    await page.waitForLoadState('networkidle');
+    const shown = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement, edge) => {
+      trigger.click();
+      for (let frame = 0; frame < 20; frame++) {
+        await new Promise(requestAnimationFrame);
+        const el = document.querySelector<HTMLElement>('[data-vaul-drawer]');
+        const spring = el?.getAnimations().find((a) => (a.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+        if (!el || !spring) continue;
+        // Where it waits for its first frame.
+        spring.pause();
+        spring.currentTime = 0;
+        const { top, bottom, left, right } = el.getBoundingClientRect();
+        spring.play();
+        return { top: bottom, bottom: innerHeight - top, left: right, right: innerWidth - left }[edge];
+      }
+      return NaN;
+    }, edge);
+    expect(Math.abs(shown)).toBeLessThan(2);
+    const content = page.getByTestId('content');
+    await waitForRest(content);
+    const box = (await content.boundingBox())!;
+    const { width, height } = page.viewportSize()!;
+    const gap = { top: box.y, bottom: height - box.y - box.height, left: box.x, right: width - box.x - box.width }[
+      edge
+    ];
+    expect(Math.abs(gap - 160)).toBeLessThan(2);
+    const remaining = await content.evaluate(async (el, edge) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      for (let frame = 0; frame < 20; frame++) {
+        await new Promise(requestAnimationFrame);
+        const spring = el.getAnimations().find((a) => (a.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+        if (!spring) continue;
+        spring.currentTime = Number(spring.effect!.getTiming().duration) - 1;
+        const { top, bottom, left, right } = el.getBoundingClientRect();
+        return { top: bottom, bottom: innerHeight - top, left: right, right: innerWidth - left }[edge];
+      }
+      return NaN;
+    }, edge);
+    expect(remaining).toBeLessThan(2);
+  });
+}
+
 test('Escape during entry closes from the current position', async ({ page }) => {
   await page.goto('/with-scaled-background');
   await page.waitForLoadState('networkidle');
@@ -98,17 +162,24 @@ test('Escape during entry closes from the current position', async ({ page }) =>
 });
 
 test('a caller can animate translate independently of the drawer spring', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
   await page.goto('/with-scaled-background');
   await openDrawer(page);
-  const positions = await page.getByTestId('content').evaluate((node) => {
+  const { positions, delay } = await page.getByTestId('content').evaluate((node) => {
     const animation = node.animate(
       { translate: ['0px 900px', '0px 0px'] },
       { duration: 500, easing: 'linear(0,0.5,1)', fill: 'both' },
     );
-    const frames = (animation.effect as KeyframeEffect).getKeyframes().map((frame) => frame.translate);
+    animation.pause();
+    const now = Number(document.timeline.currentTime);
+    animation.startTime = now;
+    const delay = Number(animation.startTime) - now;
+    const positions = (animation.effect as KeyframeEffect).getKeyframes().map((frame) => frame.translate);
     animation.cancel();
-    return frames;
+    return { positions, delay };
   });
+  // Firefox rounds the two clocks slightly differently. A drawer spring would add a full frame.
+  expect(Math.abs(delay)).toBeLessThan(1);
   expect(positions).toHaveLength(2);
   expect(positions[0]).toContain('900px');
 });

@@ -12,6 +12,7 @@ test.beforeEach(({}, testInfo) => {
 
 test.describe('Native scrolling', () => {
   test('catching the opening spring keeps the sheet at the finger', async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
     await page.goto('/with-scaled-background?native');
     await page.waitForLoadState('networkidle');
     const jump = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement) => {
@@ -29,13 +30,253 @@ test.describe('Native scrolling', () => {
         spring.pause();
         spring.currentTime = 85;
         const before = el.getBoundingClientRect().top;
-        el.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{ clientY: before }] }));
-        return { distance: Math.abs(el.getBoundingClientRect().top - before), state: spring.playState };
+        const touch = (type: string, dy: number) => {
+          const point = { identifier: 1, clientX: 120, clientY: before + dy, target: el };
+          el.dispatchEvent(
+            Object.assign(new Event(type, { bubbles: true }), { touches: [point], changedTouches: [point] }),
+          );
+        };
+        touch('touchstart', 0);
+        const distance = Math.abs(el.getBoundingClientRect().top - before);
+        const follows = 'ScrollTimeline' in window && 'onscrollend' in el && CSS.supports('display', 'grid-lanes');
+        touch('touchmove', 4);
+        await new Promise(requestAnimationFrame);
+        return { distance, state: spring.playState, moved: follows ? el.getBoundingClientRect().top - before : null };
       }
       throw new Error('Missing native entry');
     });
     expect(jump.state).toBe('idle');
     expect(jump.distance).toBeLessThan(2);
+    if (jump.moved !== null) expect(Math.abs(jump.moved - 4)).toBeLessThan(2);
+  });
+
+  for (const [route, kept] of [
+    ['with-scaled-background', false],
+    ['with-snap-points', true],
+  ] as const) {
+    test(`${route}: ${
+      kept ? 'animates' : 'leaves out'
+    } the variables only a drawer with snap points has use for`, async ({ page }) => {
+      await page.goto(`/${route}?native`);
+      await page.waitForLoadState('networkidle');
+      const look = () =>
+        page.getByTestId('content').evaluate((el) => ({
+          animated: el
+            .getAnimations()
+            .filter(({ timeline }) => timeline === document.timeline)
+            .flatMap((a) => Object.keys((a.effect as KeyframeEffect).getKeyframes()[0] ?? {}))
+            .filter((key) => /^--drawer-(progress|dim|expand)$/.test(key)).length,
+          expand: getComputedStyle(el).getPropertyValue('--drawer-expand'),
+        }));
+      await page.getByTestId('trigger').click();
+      await expect(page.getByTestId('content')).toBeVisible();
+      expect((await look()).animated).toBe(kept ? 3 : 0);
+      await waitForRest(page.getByTestId('content'));
+      if (!kept) expect(Number((await look()).expand)).toBeGreaterThan(0.95);
+    });
+  }
+
+  for (const route of ['with-scaled-background', 'with-snap-points']) {
+    test(`${route}: Safari doesn't wait for the page to scroll the drawer`, async ({ page }) => {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', { get: () => 'iPhone' });
+        // What's listening for moves it can cancel, on the document.
+        const blocking = new Set<unknown>();
+        Object.assign(window, { blocking });
+        const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+        EventTarget.prototype.addEventListener = function (type, listener, options) {
+          if (this === document && type === 'touchmove' && typeof options === 'object' && options.passive === false)
+            blocking.add(listener);
+          return add.call(this, type, listener, options);
+        };
+        EventTarget.prototype.removeEventListener = function (type, listener, options) {
+          if (this === document && type === 'touchmove') blocking.delete(listener);
+          return remove.call(this, type, listener, options);
+        };
+      });
+      await page.goto(`/${route}?native`);
+      await page.waitForLoadState('networkidle');
+      const touch = (selector: string) =>
+        page.locator(selector).evaluate((el) => {
+          el.dispatchEvent(
+            Object.assign(new Event('touchstart', { bubbles: true, composed: true }), {
+              touches: [{ clientX: 1, clientY: 1 }],
+            }),
+          );
+          const { size } = (window as unknown as { blocking: Set<unknown> }).blocking;
+          el.dispatchEvent(Object.assign(new Event('touchend', { bubbles: true, composed: true }), { touches: [] }));
+          return size;
+        });
+      const content = '[data-testid="content"]';
+      for (let round = 0; round < 2; round++) {
+        await page.getByTestId('trigger').click();
+        await waitForRest(page.getByTestId('content'));
+        if (await page.locator(`${content}[data-scroll-guard]`).count()) {
+          expect(await touch(content)).toBe(0);
+          expect(await touch('body')).toBe(1);
+          expect(await touch(content)).toBe(0);
+        } else expect(route).toBe('with-snap-points');
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('content')).toBeHidden();
+        // Gone along with the drawer.
+        expect(await touch('body')).toBe(0);
+      }
+    });
+  }
+
+  test('where the browser may stop follows each change of mind', async ({ page }) => {
+    await page.goto('/with-scaled-background?native');
+    await openDrawer(page);
+    const tops = await page.locator('[data-slot="drawer-viewport"]').evaluate(async (host: HTMLElement) => {
+      const tops: string[] = [];
+      host.dataset.vaulAim = 'either';
+      for (const at of ['90px', '410px', '200px']) {
+        host.style.setProperty('--vaul-aim', at);
+        host.style.setProperty('--vaul-aim-or', at);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        tops.push(getComputedStyle(host, '::before').top, getComputedStyle(host, '::after').top);
+      }
+      return tops;
+    });
+    expect(tops).toEqual(['90px', '90px', '410px', '410px', '200px', '200px']);
+  });
+
+  test('on iOS opening starts one spring, on the frame after the one it is ready in', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'platform', { value: 'iPhone' });
+      const log = ((window as any).opening = { laidOut: 0, starts: [] as number[] });
+      let running: Animation | null = null;
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        const animation = animate.call(this, keyframes, options);
+        if (this.hasAttribute('data-vaul-drawer') && (keyframes as PropertyIndexedKeyframes)?.translate)
+          running = animation;
+        return animation;
+      };
+      // UI SDK replaces the first spring right away. Safari shows it if it's made to lay out before that.
+      const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+      Object.defineProperty(Element.prototype, 'scrollTop', {
+        ...scrollTop,
+        get() {
+          if (running?.playState === 'running' && this.dataset.slot === 'drawer-viewport') log.laidOut++;
+          return scrollTop.get!.call(this);
+        },
+      });
+      const startTime = Object.getOwnPropertyDescriptor(Animation.prototype, 'startTime')!;
+      Object.defineProperty(Animation.prototype, 'startTime', {
+        ...startTime,
+        set(time) {
+          const target = (this.effect as KeyframeEffect | null)?.target;
+          if (this.playState === 'paused' && target?.closest('[data-slot^="drawer-"]')) {
+            log.starts.push(time - Number(document.timeline.currentTime));
+            running = null;
+          }
+          startTime.set!.call(this, time);
+        },
+      });
+    });
+    await page.goto('/with-scaled-background?native');
+    await openDrawer(page);
+    const { laidOut, starts } = await page.evaluate(() => (window as any).opening);
+    expect(laidOut).toBe(0);
+    // The drawer, its overlay and its variables, all on the same frame.
+    expect(starts.length).toBeGreaterThan(1);
+    for (const start of starts) expect(Math.abs(start - 16)).toBeLessThan(2);
+  });
+
+  for (const [first, wait, driver] of [
+    ['opening', 120, 'scroll-snap'],
+    ['closing', 20, 'scroll-snap'],
+    ['closing', 120, 'scroll-snap'],
+    ['opening', 120, 'pointer'],
+    ['closing', 75, 'pointer'],
+  ] as const) {
+    test(`on iOS changing your mind ${wait}ms into ${first} turns it around where it is (${driver})`, async ({
+      page,
+    }) => {
+      await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+      await page.goto('/with-scaled-background' + (driver === 'scroll-snap' ? '?native' : ''));
+      await page.waitForLoadState('networkidle');
+      if (first === 'closing') await openDrawer(page);
+      const steps = await page.evaluate(
+        async ({ first, wait, driver }) => {
+          const frame = () => new Promise<number>(requestAnimationFrame);
+          const toggle = () => document.querySelector<HTMLElement>('[data-testid="trigger"]')!.click();
+          const close = () =>
+            (document.activeElement ?? document.body).dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+            );
+          const moving = () =>
+            document
+              .querySelector('[data-vaul-drawer]')
+              ?.getAnimations()
+              .find((animation) => (animation.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+          if (first === 'opening') toggle();
+          else close();
+          const before = performance.now();
+          while (!moving() || performance.now() - before < wait) await frame();
+          // What the two curves say at the same moment, and for as long as the screen still plays the first.
+          const sheet = document.querySelector<HTMLElement>('[data-vaul-drawer]')!;
+          if (sheet.dataset.driver !== driver) throw new Error('Unexpected drawer driver');
+          const overlay = document.querySelector<HTMLElement>('[data-vaul-overlay]')!;
+          const shown = () => ({
+            time: performance.now(),
+            top: sheet.getBoundingClientRect().top,
+            dim: Number(getComputedStyle(overlay).opacity),
+          });
+          const from = shown();
+          if (first === 'opening') close();
+          else toggle();
+          const samples = [from];
+          for (let index = 0; index < 12; index++) {
+            await frame();
+            if (!sheet.isConnected) break;
+            samples.push(shown());
+          }
+          const height = sheet.offsetHeight;
+          return samples.slice(1).map((sample, index) => ({
+            height,
+            passed: sample.time - samples[index]!.time,
+            top: sample.top - samples[index]!.top,
+            dim: sample.dim - samples[index]!.dim,
+          }));
+        },
+        { first, wait, driver },
+      );
+      expect(steps.length).toBeGreaterThan(4);
+      for (const { height, passed, top, dim } of steps) {
+        expect(Math.abs(top) / Math.max(passed, 16)).toBeLessThan(5.5);
+        // In landscape a short drawer can cover a fifth of its height in one frame.
+        if (driver === 'pointer' && first === 'closing') expect(Math.abs(dim + top / height)).toBeLessThan(0.09);
+        else expect(Math.abs(dim) / Math.max(passed, 16)).toBeLessThan(0.011);
+      }
+    });
+  }
+
+  test('content that grows while it opens never sets it back', async ({ page }) => {
+    await page.goto('/callbacks?native');
+    await page.waitForLoadState('networkidle');
+    const tops = await page.getByTestId('trigger').evaluate(async (trigger: HTMLElement) => {
+      trigger.click();
+      const tops: number[] = [];
+      let grown = 0;
+      for (let frame = 0; frame < 60; frame++) {
+        await new Promise(requestAnimationFrame);
+        const el = document.querySelector<HTMLElement>('[data-vaul-drawer][data-driver="scroll-snap"]');
+        if (!el) continue;
+        const { top } = el.getBoundingClientRect();
+        tops.push(top);
+        if (!grown && innerHeight - top > 60) grown = tops.push(NaN);
+        if (grown && !el.style.paddingBottom) el.style.paddingBottom = '40px';
+      }
+      return tops;
+    });
+    const at = tops.findIndex(Number.isNaN);
+    expect(at).toBeGreaterThan(0);
+    const way = tops.filter((top) => !Number.isNaN(top));
+    for (let index = 1; index < way.length; index++) expect(way[index]! - way[index - 1]!).toBeLessThan(2);
+    // It did grow on its way, rather than at rest.
+    expect(tops[at - 1]! - way[way.length - 1]!).toBeGreaterThan(60);
   });
 
   test('letting go of a caught opening springs on from where it was held', async ({ page }) => {
@@ -398,18 +639,29 @@ for (const title of ['Default drawer', 'From the top', 'From the left', 'From th
       return {
         room: max - open,
         overscroll: getComputedStyle(host).overscrollBehaviorY,
-        fill: el.style.getPropertyValue('--vaul-overscroll-fill'),
-        color: getComputedStyle(el).backgroundColor,
         shadow: getComputedStyle(el, '::after').boxShadow,
       };
     });
     expect(result.room).toBe(0);
     // The browser's elastic overscroll would give way far more than Vaul's friction.
     expect(result.overscroll).toBe('none');
-    expect(result.fill).toBe(result.color);
-    expect(result.shadow).toContain(result.color);
+    // Which leaves nothing for shadows to fill, and they'd make its layer 480px taller.
+    expect(result.shadow).toBe('none');
   });
 }
+
+test('shadows fill what the browser’s own stretch shows below a non-dismissible drawer', async ({ page }) => {
+  test.skip(page.viewportSize()!.height < 500, 'Snap points need a taller viewport');
+  await page.goto('/with-snap-points?native-locked');
+  await openDrawer(page);
+  const look = await page.getByTestId('content').evaluate((el) => ({
+    driver: el.dataset.driver,
+    color: getComputedStyle(el).backgroundColor,
+    shadow: getComputedStyle(el, '::after').boxShadow,
+  }));
+  expect(look.driver).toBe('scroll-snap');
+  expect(look.shadow).toContain(look.color);
+});
 
 test('pulling up and reversing leaves no transform behind, and a swipe down still closes it', async ({
   page,
@@ -557,8 +809,10 @@ for (const edge of ['bottom', 'top', 'left', 'right'] as const) {
     }, full);
     await expect.poll(distance).toBeCloseTo(resting, 0);
     // Pull away from the closed edge, reverse, and release at rest.
+    // Side drawers are pulled by their content, which scrolls the other way.
     const pull = await content.evaluate(
-      (el, { horizontal, sign }) => {
+      (sheet, { horizontal, sign }) => {
+        const el = (horizontal && sheet.querySelector<HTMLElement>('.overflow-y-auto')) || sheet;
         const box = el.getBoundingClientRect();
         const finger = (type: string, amount: number) => {
           const touch = {
@@ -574,16 +828,17 @@ for (const edge of ['bottom', 'top', 'left', 'right'] as const) {
           return sign * (horizontal ? box.x - b.x : box.y - b.y);
         };
         finger('touchstart', 0);
-        const movement = [100, 200, 100].map((d) => finger('touchmove', d));
+        const movement = [4, 100, 200, 100].map((d) => finger('touchmove', d));
         movement.push(finger('touchcancel', 100));
         return movement;
       },
       { horizontal, sign },
     );
-    // Past the open position it stretches with Vaul's friction: each pixel moves it less, and
-    // reversing undoes the stretch. Letting go starts from where it was.
-    const dampen = (d: number) => 8 * (Math.log(d + 1) - 2);
-    [100, 200, 100, 100].forEach((d, i) => expect(pull[i]).toBeCloseTo(dampen(d), 0));
+    // Past the open position it stretches with Vaul's friction from the first pixel on: each one
+    // moves it less, and reversing undoes the stretch, which is over 10px early, where the browser
+    // noticed the finger and scrolls again. Letting go starts from where it was.
+    const dampen = (d: number) => 36 * (1 - 1 / ((d * 0.55) / 36 + 1));
+    [4, 100, 200, 94.7, 94.7].forEach((d, i) => expect(pull[i]).toBeCloseTo(dampen(d), 0));
     await expect.poll(distance).toBeCloseTo(resting, 0);
     // Simulate native snap completion. The SDK should be open through
     // finger-up and dismiss only after the viewport has moved offscreen.
@@ -604,6 +859,35 @@ for (const edge of ['bottom', 'top', 'left', 'right'] as const) {
     await expect(trigger).toBeFocused();
   });
 }
+
+test('scrolling the content of a side drawer does not stretch it', async ({ page, browserName }) => {
+  test.skip(browserName === 'chromium', 'Native scrolling in WebKit only');
+  await page.goto('/playground?native&clean#directions');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator('#directions div.rounded-xl').filter({ hasText: 'From the right' }).last();
+  await card.getByRole('button', { name: 'Open' }).tap();
+  const content = page.locator('[data-vaul-drawer][data-open]').last();
+  await waitForRest(page.locator('[data-slot="drawer-viewport"] > [data-driver="scroll-snap"]').last());
+  const moved = await content.evaluate((sheet) => {
+    const el = sheet.querySelector<HTMLElement>('.overflow-y-auto')!;
+    const rest = sheet.getBoundingClientRect().x;
+    const finger = (type: string, x: number, y: number) => {
+      const touch = { clientX: x, clientY: y, target: el, identifier: 1 };
+      const event = Object.assign(new Event(type, { bubbles: true }), {
+        touches: type === 'touchend' ? [] : [touch],
+        changedTouches: [touch],
+      });
+      el.dispatchEvent(event);
+      return rest - sheet.getBoundingClientRect().x;
+    };
+    finger('touchstart', 300, 400);
+    // Down the content, drifting away from the edge the drawer is at.
+    const result = [finger('touchmove', 296, 380), finger('touchmove', 240, 250)];
+    finger('touchend', 240, 250);
+    return result;
+  });
+  expect(moved).toEqual([0, 0]);
+});
 
 test('a list that starts scrolling at the last stop can hand a pull back to the drawer on iOS', async ({ page }) => {
   test.skip(page.viewportSize()!.height < 500, 'The sheet needs room above its 355px stop');
@@ -647,6 +931,21 @@ test('a handle stays tappable when the native sheet is taller than its last stop
     await expect(page.getByTestId('active-snap-index')).toHaveText(index);
     await waitForRest(content);
   }
+});
+
+test('the page stays dimmed at the highest stop of a drawer that is taller than it', async ({ page }) => {
+  test.skip(page.viewportSize()!.height < 500, 'The sheet needs room above its 355px stop');
+  await page.goto('/with-handle?native');
+  const content = page.getByTestId('content');
+  const dim = () =>
+    page.locator('[data-vaul-overlay]').evaluate((overlay) => Number(getComputedStyle(overlay).opacity));
+  await waitForRest(content);
+  expect(await dim()).toBeCloseTo(0, 1);
+  await page.getByTestId('handle').click();
+  await expect(page.getByTestId('active-snap-index')).toHaveText('1');
+  await waitForRest(content);
+  await page.waitForTimeout(100);
+  expect(await dim()).toBeCloseTo(1, 1);
 });
 
 test.describe('Snap points scroll natively', () => {
@@ -809,6 +1108,364 @@ test.describe('Snap points scroll natively', () => {
     await flickToFullHeight(page);
     await page.touchscreen.tap(20, 10);
     await expect(page.getByTestId('content')).toBeHidden();
+  });
+});
+
+test.describe('Dragging on iOS', () => {
+  /**
+   * Drags along the positions in `path`. With `slop`, the drawer is scrolled along as Safari would:
+   * from when the finger is that far on its way. Without, the browser never takes over.
+   */
+  const drag = (
+    page: Page,
+    path: number[],
+    { ms = 200, release = true, pause = 0, from: selector = '', slop = -1, axis = 'y' as 'x' | 'y' } = {},
+  ) =>
+    page
+      .locator('[data-vaul-drawer][data-open]')
+      .last()
+      .evaluate(
+        async (el, { path, ms, release, pause, selector, slop, axis }) => {
+          const host = el.closest<HTMLElement>('[data-slot="drawer-viewport"]')!;
+          const start = selector ? el.querySelector(selector)! : el;
+          const at = () => {
+            const box = el.getBoundingClientRect();
+            return axis === 'x' ? box.left : box.top;
+          };
+          const finger = (type: string, to: number) => {
+            const point = axis === 'x' ? { clientX: 200 + to, clientY: 300 } : { clientX: 40, clientY: 400 + to };
+            const touch = { ...point, target: start, identifier: 1 };
+            const event = Object.assign(new Event(type, { bubbles: true, composed: true, cancelable: true }), {
+              touches: type === 'touchend' ? [] : [touch],
+              changedTouches: [touch],
+            });
+            start.dispatchEvent(event);
+            if (event.defaultPrevented) throw new Error('Keeps the browser from scrolling');
+          };
+          const pressed = at();
+          finger('touchstart', path[0]!);
+          // What follows the scroll does from the next frame.
+          await new Promise(requestAnimationFrame);
+          const caught = at();
+          const scrolled = host.scrollTop;
+          const began = performance.now();
+          const trail: { finger: number; moved: number }[] = [];
+          // It may go slightly further, as slowing down for the last frame would end the flick.
+          let part = 0;
+          let to = path[0]!;
+          while (part < 1) {
+            await new Promise(requestAnimationFrame);
+            part = (performance.now() - began) / ms;
+            const leg = Math.min(path.length - 2, Math.floor(part * (path.length - 1)));
+            to = path[leg]! + (path[leg + 1]! - path[leg]!) * (part * (path.length - 1) - leg);
+            finger('touchmove', to);
+            const moved = to - path[0]!;
+            if (slop >= 0 && Math.abs(moved) > slop) host.scrollTop = scrolled - moved + Math.sign(moved) * slop;
+            trail.push({ finger: to - path[0]!, moved: at() - caught });
+          }
+          const held = at();
+          if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+          const result = { pressed, caught, held, trail };
+          if (!release) return { ...result, released: held, dim: 0, speed: undefined };
+          finger('touchend', to);
+          const slide = el
+            .getAnimations()
+            .find((a) => a.timeline === document.timeline && (a.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+          const frames = (slide?.effect as KeyframeEffect | undefined)?.getKeyframes();
+          const away = (index: number) => parseFloat(String(frames![index]!.translate).split(' ')[1]!);
+          const step = Number(slide?.effect?.getTiming().duration) / ((frames?.length ?? 0) - 1);
+          const overlay = document.querySelector('[data-vaul-overlay]');
+          return {
+            ...result,
+            released: at(),
+            dim: overlay ? Number(getComputedStyle(overlay).opacity) : 0,
+            /** How fast it sets off, in px per ms, down being positive. */
+            speed: frames && (away(1) - away(0)) / step,
+          };
+        },
+        { path, ms, release, pause, selector, slop, axis },
+      );
+  const lift = (page: Page) =>
+    page
+      .locator('[data-vaul-drawer][data-open]')
+      .last()
+      .evaluate((el) =>
+        el.dispatchEvent(Object.assign(new Event('touchend', { bubbles: true, composed: true }), { touches: [] })),
+      );
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+    await page.goto('/with-scaled-background?native');
+    const follows = await page.evaluate(
+      () => 'ScrollTimeline' in window && 'onscrollend' in window && CSS.supports('display', 'grid-lanes'),
+    );
+    test.skip(!follows, 'Safari 26.4 and up');
+  });
+
+  test.describe('without snap points', () => {
+    test('stays under the finger from the first pixels, and stretches past open', async ({ page }) => {
+      await openDrawer(page);
+      const { trail } = await drag(page, [0, 90, -120, 40], { ms: 900, release: false });
+      const down = trail.filter(({ finger }) => finger >= 3);
+      expect(down.length).toBeGreaterThan(5);
+      // It's scrolled by whole pixels.
+      for (const { finger, moved } of down) expect(Math.abs(moved - finger)).toBeLessThan(1.1);
+      // Past open it's held back more and more, with no jump on the way in or out.
+      const up = trail.filter(({ finger }) => finger < 0);
+      expect(up.length).toBeGreaterThan(5);
+      for (const { finger, moved } of up) {
+        const stretch = 36 * (1 - 1 / ((-finger * 0.55) / 36 + 1));
+        expect(Math.abs(-moved - stretch)).toBeLessThan(1.1);
+      }
+      await page.waitForTimeout(150);
+      await lift(page);
+      const content = page.getByTestId('content');
+      await waitForRest(content);
+      const host = content.locator('xpath=ancestor::*[@data-slot="drawer-viewport"]');
+      expect(await host.evaluate((el) => el.style.transform)).toBe('translateY(0px)');
+    });
+
+    test('springs back from rest, and can be caught on the way', async ({ page }) => {
+      await openDrawer(page);
+      const content = page.getByTestId('content');
+      const { y } = (await content.boundingBox())!;
+      const up = await drag(page, [0, -160], { ms: 400 });
+      // Held back this far past open, hardly anything of the finger's speed is left.
+      expect(Math.abs(up.speed!)).toBeLessThan(0.3);
+      expect(Math.abs(up.released - up.held)).toBeLessThan(1.1);
+      await page.waitForTimeout(60);
+      const again = await drag(page, [0, -20], { ms: 80, release: false });
+      expect(Math.abs(again.caught - again.pressed)).toBeLessThan(4);
+      expect(again.held).toBeLessThan(again.caught);
+      await lift(page);
+      await expect.poll(async () => Math.abs((await content.boundingBox())!.y - y)).toBeLessThan(0.5);
+    });
+
+    test('the page behind comes back along with it, off the main thread', async ({ page }) => {
+      await openDrawer(page);
+      await drag(page, [0, 120], { ms: 500 });
+      const moved = await page.locator('[data-vaul-drawer-wrapper]').evaluate((el) =>
+        el.getAnimations().flatMap((a) => {
+          const frames = (a.effect as KeyframeEffect).getKeyframes();
+          const [first] = frames;
+          return a.timeline === document.timeline && first ? [[first.scale, first.transform, frames.length]] : [];
+        }),
+      );
+      // Safari animates a variable on the main thread, and a transform on the compositor.
+      expect(moved.some(([scale, transform]) => scale || transform)).toBe(true);
+    });
+
+    test('a short slow drag returns, a flick closes it from where it’s let go of', async ({ page }) => {
+      await openDrawer(page);
+      const content = page.getByTestId('content');
+      const { y } = (await content.boundingBox())!;
+      const slow = await drag(page, [0, 40], { ms: 300, pause: 150 });
+      expect(Math.abs(slow.speed!)).toBeLessThan(0.1);
+      expect(Math.abs(slow.released - slow.held)).toBeLessThan(1);
+      await waitForRest(content);
+      expect((await content.boundingBox())!.y).toBeCloseTo(y, 0);
+      const flick = await drag(page, [0, 110], { ms: 110 });
+      // As fast as the finger, or a little slower so that it's seen to leave.
+      expect(flick.speed!).toBeGreaterThan(0.5);
+      expect(flick.speed!).toBeLessThan(2);
+      expect(Math.abs(flick.released - flick.held)).toBeLessThan(1);
+      await expect(content).toBeHidden();
+      // And opens again as before.
+      await openDrawer(page);
+      expect((await content.boundingBox())!.y).toBeCloseTo(y, 0);
+    });
+
+    test('leaves the finger to the browser in a focused field', async ({ page }) => {
+      await page.goto('/callbacks?native');
+      await openDrawer(page);
+      await waitForRest(page.getByTestId('content'));
+      await page.getByTestId('input').focus();
+      const { held, pressed } = await drag(page, [0, 30], { from: '[data-testid="input"]' });
+      expect(held).toBeCloseTo(pressed, 2);
+    });
+  });
+
+  test('side drawers follow it sideways, and stay put as their content scrolls', async ({ page, browserName }) => {
+    test.skip(browserName === 'chromium', 'Blink drives side drawers from JavaScript');
+    await page.goto('/playground?native&clean#directions');
+    await page.waitForLoadState('networkidle');
+    const card = page.locator('#directions div.rounded-xl').filter({ hasText: 'From the left' }).last();
+    await card.getByRole('button', { name: 'Open' }).click();
+    const content = page.locator('[data-vaul-drawer][data-open]').last();
+    await waitForRest(content);
+    const closing = await drag(page, [0, -50], { axis: 'x', release: false });
+    for (const { finger, moved } of closing.trail.filter(({ finger }) => finger <= -3))
+      expect(Math.abs(moved - finger)).toBeLessThan(1.1);
+    await page.waitForTimeout(150);
+    await lift(page);
+    await waitForRest(content);
+    const stretched = await drag(page, [0, 120], { axis: 'x' });
+    expect(stretched.held - stretched.pressed).toBeGreaterThan(15);
+    expect(stretched.held - stretched.pressed).toBeLessThan(36);
+    await waitForRest(content);
+    const { held, pressed } = await drag(page, [0, -120], { axis: 'y', release: false });
+    expect(held).toBe(pressed);
+  });
+
+  test.describe('between snap points', () => {
+    test.skip(({ viewport }) => (viewport?.height ?? 0) < 500, 'Snap points need a taller viewport');
+
+    test.beforeEach(async ({ page }) => {
+      await page.goto('/with-snap-points?native');
+      await openDrawer(page);
+    });
+    const toTop = async (page: Page) => {
+      const content = page.getByTestId('content');
+      await drag(page, [0, -Math.round((await content.boundingBox())!.y)], { ms: 500, pause: 150 });
+      await waitForRest(content);
+      await expect(page.getByTestId('active-snap-index')).toHaveText('2');
+    };
+
+    test('goes on at the finger’s speed from where it left it', async ({ page }) => {
+      const content = page.getByTestId('content');
+      const index = page.getByTestId('active-snap-index');
+      const up = await drag(page, [0, -130]);
+      // 130px in 200ms.
+      expect(Math.abs(up.speed! + 0.65)).toBeLessThan(0.25);
+      expect(Math.abs(up.released - up.held)).toBeLessThan(1.1);
+      // The app hears of the snap point as the finger lifts, like in v1.
+      await expect(index).toHaveText('1', { timeout: 300 });
+      await waitForRest(content);
+      expect((await content.boundingBox())!.y).toBeCloseTo(page.viewportSize()!.height - 355, 0);
+
+      const down = await drag(page, [0, 130]);
+      expect(Math.abs(down.speed! - 0.65)).toBeLessThan(0.25);
+      expect(Math.abs(down.released - down.held)).toBeLessThan(1.1);
+      await expect(index).toHaveText('0', { timeout: 300 });
+      await waitForRest(content);
+      expect((await content.boundingBox())!.y).toBeCloseTo(page.viewportSize()!.height - 148, 0);
+    });
+
+    test('goes one stop further for a flick, and to the closest one without', async ({ page }) => {
+      const content = page.getByTestId('content');
+      const index = page.getByTestId('active-snap-index');
+      // Not halfway to the next stop, 207px up.
+      await drag(page, [0, -60], { ms: 90 });
+      await waitForRest(content);
+      await expect(index).toHaveText('1');
+      await drag(page, [0, -60], { ms: 300, pause: 150 });
+      await waitForRest(content);
+      await expect(index).toHaveText('1');
+      await drag(page, [0, 130], { ms: 400, pause: 150 });
+      await waitForRest(content);
+      await expect(index).toHaveText('0');
+      await drag(page, [0, 60], { ms: 90 });
+      await expect(content).toBeHidden();
+    });
+
+    test('let go of near the lowest stop while still moving down, it lands there', async ({ page }) => {
+      await toTop(page);
+      const content = page.getByTestId('content');
+      const { height } = page.viewportSize()!;
+      const top = Math.round((await content.boundingBox())!.y);
+      // Slowly enough by the end not to be a flick, and on its way past the stop, which shows 148px.
+      const distance = height - 105 - top;
+      await drag(page, [0, distance - 50, distance], { ms: 600, slop: 0 });
+      await waitForRest(content);
+      await expect(page.getByTestId('active-snap-index')).toHaveText('0');
+      expect((await content.boundingBox())!.y).toBeCloseTo(height - 148, 0);
+    });
+
+    test('the overlay dims along with it, not ahead of it', async ({ page }) => {
+      const content = page.getByTestId('content');
+      await drag(page, [0, -130]);
+      await waitForRest(content);
+      const distance = Math.round((await content.boundingBox())!.y * 0.6);
+      const { dim } = await drag(page, [0, -distance], { ms: 400 });
+      expect(dim).toBeGreaterThan(0.5);
+      expect(dim).toBeLessThan(0.8);
+      await waitForRest(content);
+      const overlay = page.locator('[data-vaul-overlay]');
+      await expect.poll(() => overlay.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeCloseTo(1, 2);
+    });
+
+    test('content at the top stop scrolls up, and moves the drawer from its top down', async ({ page }) => {
+      await toTop(page);
+      const list = '.overflow-y-auto';
+      const scrolls = await page.locator(list).evaluate((el) => el.scrollHeight > el.clientHeight + 60);
+      test.skip(!scrolls, 'It all fits');
+      const up = await drag(page, [0, -80], { from: list });
+      expect(up.held).toBeCloseTo(up.pressed, 2);
+      const down = await drag(page, [0, 80], { from: list, release: false });
+      expect(Math.abs(down.held - down.pressed - down.trail.at(-1)!.finger)).toBeLessThan(1);
+      await page.waitForTimeout(150);
+      await lift(page);
+      await waitForRest(page.getByTestId('content'));
+      // Scrolled down, it's the content's.
+      await page.locator(list).evaluate((el) => (el.scrollTop = 60));
+      const back = await drag(page, [0, 40], { from: list });
+      expect(back.held).toBeCloseTo(back.pressed, 2);
+    });
+
+    test('taken along by its content, it lands the same way', async ({ page }) => {
+      await toTop(page);
+      // The swipe begins as a scroll of the list, so the drawer is the browser's to move.
+      const list = page.locator('.overflow-y-auto');
+      test.skip(!(await list.evaluate((el) => (el.scrollTop = 60) && el.scrollTop > 0)), 'It all fits');
+      const { speed, held, released } = await drag(page, [0, 160], { from: '.overflow-y-auto', slop: 0 });
+      expect(Math.abs(speed! - 0.8)).toBeLessThan(0.4);
+      expect(released - held).toBeGreaterThanOrEqual(-1);
+    });
+
+    test('nothing cuts into the top of it until it’s at rest', async ({ page }) => {
+      await page.addInitScript(() => {
+        const supports = CSS.supports.bind(CSS);
+        CSS.supports = (property: string, value?: string) =>
+          property === '-webkit-touch-callout: none' ||
+          (value === undefined ? supports(property) : supports(property, value));
+      });
+      await page.reload();
+      await openDrawer(page);
+      const content = page.getByTestId('content');
+      const clip = () => content.locator('..').evaluate((el) => getComputedStyle(el).clipPath);
+      expect(await clip()).toMatch(/^inset/);
+      await drag(page, [0, -60], { release: false });
+      expect(await clip()).toBe('none');
+      await drag(page, [0, -70]);
+      expect(await clip()).toBe('none');
+      await waitForRest(content);
+      // The page above it can be tapped again.
+      await expect.poll(clip).toMatch(/^inset/);
+    });
+
+    test('can be caught on its way', async ({ page }) => {
+      const content = page.getByTestId('content');
+      await drag(page, [0, -130]);
+      const { pressed, caught, trail } = await drag(page, [0, 40], { release: false });
+      expect(pressed).toBeGreaterThan(page.viewportSize()!.height - 355);
+      // Within a frame's worth.
+      expect(Math.abs(caught - pressed)).toBeLessThan(12);
+      const end = trail.at(-1)!;
+      expect(Math.abs(end.moved - end.finger)).toBeLessThan(1);
+      await page.waitForTimeout(100);
+      await lift(page);
+      await waitForRest(content);
+      const { y } = (await content.boundingBox())!;
+      const { height } = page.viewportSize()!;
+      expect([height - 355, height - 148].some((stop) => Math.abs(stop - y) < 1)).toBe(true);
+      await expect(content.locator('..')).toHaveCSS('overflow-y', 'scroll');
+      await expect(content.locator('..')).toHaveCSS('scroll-snap-type', 'y mandatory');
+    });
+
+    test('closing right after a release starts from where it’s shown', async ({ page }) => {
+      const content = page.getByTestId('content');
+      await drag(page, [0, -130]);
+      const jump = await content.evaluate(async (el) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const before = el.getBoundingClientRect().top;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        while (el.dataset.state === 'open') await new Promise(requestAnimationFrame);
+        return el.getBoundingClientRect().top - before;
+      });
+      expect(jump).toBeGreaterThan(-60);
+      await expect(content).toBeHidden();
+    });
   });
 });
 
@@ -998,4 +1655,43 @@ test('momentum from a slower swipe cannot hide a drawer after its owner refuses'
   expect((await content.boundingBox())!.y).toBeCloseTo(box.y, 0);
   await expect(content).toBeInViewport();
   await expect(page.getByTestId('input')).toBeEditable();
+});
+
+test.describe('what scrolls in an open drawer', () => {
+  const open = async (page: Page, name: string) => {
+    await page.goto('/native-shapes?native');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name, exact: true }).click();
+    const drawer = page.locator('[data-vaul-drawer][data-open]');
+    await expect(drawer).toHaveAttribute('data-driver', 'scroll-snap');
+    await waitForRest(drawer);
+    return drawer;
+  };
+
+  test('hands a pull on to the drawer at its top, and bounces at its end', async ({ page }) => {
+    const drawer = await open(page, 'Scrollable');
+    const chaining = (to: 'top' | 'middle' | 'end') =>
+      drawer.evaluate(async (el, at) => {
+        const list = Array.from(el.querySelectorAll('*')).find(
+          (child) => getComputedStyle(child).overflowY === 'auto',
+        )!;
+        const end = list.scrollHeight - list.clientHeight;
+        list.scrollTop = at === 'top' ? 0 : at === 'end' ? end : end / 2;
+        // The scroll event is sent with the next frame.
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        return getComputedStyle(list).overscrollBehaviorY;
+      }, to);
+    expect(await chaining('top')).toBe('auto');
+    expect(await chaining('end')).toBe('contain');
+    expect(await chaining('middle')).toBe('auto');
+    expect(await chaining('end')).toBe('contain');
+    expect(await chaining('top')).toBe('auto');
+  });
+
+  test('bounces at both ends in a side drawer', async ({ page, browserName }) => {
+    test.skip(browserName === 'chromium', 'Blink drives side drawers from JavaScript');
+    const drawer = await open(page, 'Side');
+    const behavior = await drawer.getByTestId('list').evaluate((el) => getComputedStyle(el).overscrollBehaviorY);
+    expect(behavior).toBe('contain');
+  });
 });

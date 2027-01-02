@@ -76,3 +76,15 @@ export function eventGroup(view: Window & typeof globalThis) {
   }
   return { on, abort: () => controller.abort() };
 }
+
+/** A marker after the spacer holds a caught spring. It's never a stop to snap to. */
+export function closedAndStops(host: HTMLElement) {
+  const markers: HTMLElement[] = [];
+  for (const el of Array.from(host.children)) {
+    if (!(el instanceof HTMLElement) || el.getAttribute('aria-hidden') !== 'true') continue;
+    if (el.style.scrollSnapAlign === 'none') break;
+    markers.push(el);
+  }
+  return markers;
+}
+export const snapMarkers = (host: HTMLElement) => closedAndStops(host).slice(1);

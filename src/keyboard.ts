@@ -3,9 +3,9 @@ import { eventGroup, isIOS, viewportOf, snapshotStyles } from './dom';
 import type { DrawerDirection } from './core-types';
 
 /**
- * Keeps the focused field above the on-screen keyboard by scrolling it into view, as Base UI and
- * Silk do. The drawer itself stays where it is. Only one that's too short to show the field above
- * the keyboard rises onto it, and never past the top of the screen.
+ * Keeps the focused field above the on-screen keyboard by scrolling it into view, as Base UI does.
+ * The drawer itself stays where it is. Only one that's too short to show the field above the
+ * keyboard rises onto it, and never past the top of the screen.
  */
 
 const MOTION = { duration: 250, easing: 'cubic-bezier(0.38, 0.7, 0.125, 1)' };
@@ -284,6 +284,7 @@ export function followKeyboard(
     if (atOnce || reducedMotion() || !host.animate) return;
     const end = { translate: `0px ${-lift}px` };
     slide = host.animate([{ translate: `0px ${from}px`, easing: MOTION.easing }, { ...end, offset: 0.25 }, end], {
+      id: 'vaul-keyboard',
       duration: MOTION.duration * 4,
     });
     slideTimer = view!.setTimeout(() => slide?.cancel(), MOTION.duration * 1.5);
@@ -865,7 +866,8 @@ export function followKeyboard(
       room.removeAll();
     };
     if (releaseFrame || releaseDock || slide || room.size) {
-      timer = view.setTimeout(clear, 600);
+      // On iOS the way down from the keyboard becomes part of the closing spring and takes longer.
+      timer = view.setTimeout(clear, isIOS() ? 1200 : 600);
       leaving.set(content, clear);
     }
   };

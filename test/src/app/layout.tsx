@@ -12,6 +12,8 @@ export const metadata: Metadata = {
 // Playwright's touches are synthetic, which native scrolling ignores, so under test drawers move from
 // JavaScript unless the page asks with `?native`. `native-scroll.spec.ts` sends trusted touches.
 const pointerInTests = `
+  // ?snaps=native: a trial of letting Safari take drawers to their snap points.
+  if (/[?&]snaps=native/.test(location.search)) document.documentElement.dataset.vaulSnaps = 'native';
   if (navigator.webdriver && !location.search.includes('native')) {
     const matchMedia = window.matchMedia.bind(window);
     window.matchMedia = (query) =>
@@ -21,7 +23,7 @@ const pointerInTests = `
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: pointerInTests }} />
       </head>

@@ -1,5 +1,6 @@
 import type { DrawerController, SnapPoint as PrimitiveSnapPoint } from '@ui-sdk/core/drawer';
 import type { DialogProps, Container, SnapPoint, OpenChangeDetails, SnapPointChangeDetails } from './core-types';
+import { RUBBER_BAND, RUBBER_BAND_DIMENSION } from './constants';
 import { isIOS } from './dom';
 import { flickProjection, toPrimitive, undimmedSnapPoint } from './snap-points';
 
@@ -42,10 +43,9 @@ export function projectionAxis<E>(
 }
 
 export function drawerPhysics(physics: DialogProps['physics'], projection: number, sequential: boolean) {
-  // At 100px and 300px this approximates v1's logarithmic pull to within a pixel.
   return {
-    rubberBand: 0.55,
-    rubberBandDimension: 36,
+    rubberBand: RUBBER_BAND,
+    rubberBandDimension: RUBBER_BAND_DIMENSION,
     ...(projection && { projectionRate: projection / (projection + 1) }),
     ...physics,
     ...(sequential && { skipSnapPoints: false }),
@@ -74,7 +74,26 @@ export function resolveDrawer<E>(
     fadeFromIndex,
   } = props;
   const projection = screenSize && currentSnapPoint != null ? flickProjection(currentSnapPoint, screenSize) : 0;
-  const resolvedModalAbove = modalAbove ?? undimmedSnapPoint(snapPoints, fadeFromIndex);
+  // A non-modal drawer leaves the page usable, as one with snap points does below an undimmed one, which
+  // native scrolling can do on iOS (see below). So it's one that is undimmed all the way up.
+  const nonModal =
+    modal === false &&
+    dismissible &&
+    !container &&
+    !physics &&
+    (direction === 'bottom' || (direction === 'top' && !snapPoints?.length)) &&
+    !handleOnly &&
+    !snapToSequentialPoint &&
+    (driver ? driver !== 'pointer' : !onDrag && !onRelease) &&
+    typeof window !== 'undefined' &&
+    isIOS() &&
+    !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches &&
+    !!window.CSS?.supports('animation-timeline: scroll(self)');
+  const resolvedModalAbove =
+    modalAbove ??
+    (nonModal
+      ? snapPoints?.[snapPoints.length - 1] ?? ('content' as SnapPoint)
+      : undimmedSnapPoint(snapPoints, fadeFromIndex));
   // Whether the overlay is dimming the page, for v1's `data-vaul-snap-points-overlay`.
   const overlayDimmed =
     !snapPoints?.length ||
@@ -85,7 +104,8 @@ export function resolveDrawer<E>(
   // The scroll driver only reports refused swipes through negative
   // scrollTop, which browsers can clamp to zero at the first stop.
   // Native momentum can carry past a stop, so sequential snapping stays on the pointer.
-  const needsPointer = !dismissible || modal !== true || !!container || !!physics || !!onDrag || !!onRelease;
+  const needsPointer =
+    !dismissible || (modal !== true && !nonModal) || !!container || !!physics || !!onDrag || !!onRelease;
   const needsHitArea =
     resolvedModalAbove !== undefined &&
     typeof window !== 'undefined' &&
@@ -122,7 +142,7 @@ export function resolveDrawer<E>(
     scrollSnap,
     nativeEdge,
     nativeProjection: nativeSnaps ? projection : 0,
-    driver: nativeEdge || nativeSnaps ? ('scroll-snap' as const) : resolvedDriver,
+    driver: nativeEdge || nativeSnaps || (nonModal && scrollSnap) ? ('scroll-snap' as const) : resolvedDriver,
     side: nativeEdge ? ('bottom' as const) : direction,
     modalAbove: (resolvedModalAbove === undefined ? undefined : toPrimitive(resolvedModalAbove)) as
       | PrimitiveSnapPoint

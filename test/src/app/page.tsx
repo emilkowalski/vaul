@@ -22,6 +22,7 @@ export default function Page() {
       <Link href="/third-party">Third-party layers</Link>
       <Link href="/shadcn">shadcn/ui</Link>
       <Link href="/compat">v1 compatibility</Link>
+      <Link href="/native-shapes">Shapes that scroll differently on touch</Link>
       <Link href="/playground">Playground: every scenario to test by hand</Link>
     </div>
   );

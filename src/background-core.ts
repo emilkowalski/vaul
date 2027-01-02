@@ -1,7 +1,7 @@
 import type { DrawerKeyframes } from '@ui-sdk/core/drawer';
 import { BORDER_RADIUS, NESTED_DISPLACEMENT, WINDOW_TOP_OFFSET, WRAPPER_SELECTOR } from './constants';
 import type { DrawerDirection } from './core-types';
-import { snapshotStyles } from './dom';
+import { isIOS, snapshotStyles } from './dom';
 import { mixNumber, retainSpringKeyframes } from './spring-keyframes';
 
 /** Inline styles the outlet and Vaul write on the wrapper, removed once the drawer has closed. */
@@ -141,5 +141,28 @@ export function attachBodyColor(): undefined | (() => void) {
   const restore = saveLayer(document.body, ['background-color', 'background-image']);
   document.body.style.backgroundImage = 'none';
   document.body.style.backgroundColor = 'var(--vaul-background-color, black)';
-  return restore;
+  return () => {
+    restore();
+    if (isIOS()) window.setTimeout(refreshStatusBar, STATUS_BAR_DELAY);
+  };
+}
+
+/** How long Safari takes to pass on that the overlay is gone, with some to spare. At 50ms it's too early. */
+const STATUS_BAR_DELAY = 150;
+
+/**
+ * Safari colors its status bar like the top of the page. The last look it takes is at the overlay as it
+ * fades out, which leaves a gray strip there for good. It looks again when the body's color changes, if
+ * only by one step, which can't be seen. Its opacity doesn't count.
+ */
+function refreshStatusBar() {
+  const { body, documentElement } = document;
+  // Another drawer has the body by now, and will do the same once it closes.
+  if (wrapperLayers.has(body)) return;
+  const color = [body, documentElement]
+    .map((el) => getComputedStyle(el).backgroundColor)
+    .find((color) => color !== 'rgba(0, 0, 0, 0)');
+  const restore = saveLayer(body, ['background-color']);
+  body.style.backgroundColor = `rgb(from ${color ?? 'Canvas'} abs(r - 1) abs(g - 1) abs(b - 1))`;
+  requestAnimationFrame(() => requestAnimationFrame(restore));
 }

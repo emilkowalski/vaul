@@ -1,14 +1,45 @@
 import { createVelocityTracker } from '@ui-sdk/core/gesture';
-import { eventGroup, snapshotStyles, viewportOf } from './dom';
+import { containsDeep, eventGroup, isIOS, originalTarget, snapMarkers, snapshotStyles, viewportOf } from './dom';
 import { asContentEvent, type DragCallbacks } from './drag-core';
-import { OVERSCROLL_ROOM, TOOLBAR_BLEED } from './constants';
-import { activeTravel } from './spring-keyframes';
+import { EASE, OVERSCROLL_ROOM, SETTLE_DURATION, STRETCH_ROOM, TOOLBAR_BLEED } from './constants';
+import {
+  dampen,
+  followFinger,
+  followsFinger,
+  leads,
+  projections,
+  scrollAxis,
+  staysPut,
+  TOUCH_SLOP,
+  undampen,
+} from './follow-finger';
+import { activeTravel, catchUp, refitRanges } from './spring-keyframes';
 
 /**
  * What only UI SDK's scroll-snap driver needs, the one that moves a drawer by native scrolling on
  * touch screens. It's loaded on its own (see `lazy.ts`), so a page used with a mouse doesn't load
  * it unless one of its drawers asks for `driver="scroll-snap"`.
  */
+
+/**
+ * UI SDK adds this to the page the first time a drawer opens on iOS, and Safari then works out the
+ * styles of the whole page again, as the drawer starts to rise. Here already, UI SDK leaves it be. It
+ * has to be the same to the letter for that.
+ */
+function addGuardStyle(doc: Document) {
+  const id = 'ui-sdk-scroll-guard';
+  // With a nonce, or in a frame, which may get one from its parent, UI SDK does it its own way.
+  if (!doc.head || doc.getElementById(id) || doc.querySelector('meta[property="csp-nonce"]')) return;
+  if (doc.defaultView !== doc.defaultView?.parent) return;
+  const style = doc.createElement('style');
+  style.id = id;
+  style.textContent = '@layer ui-sdk { [data-scroll-guard], [data-scroll-guard] * { overscroll-behavior: contain } }';
+  const others = doc.head.querySelectorAll(':scope > style[id^="ui-sdk-"]');
+  if (others.length) others[others.length - 1]!.after(style);
+  else doc.head.prepend(style);
+}
+// This is loaded while the browser is idle.
+if (typeof document !== 'undefined' && isIOS()) addGuardStyle(document);
 
 type TouchListener = (event: TouchEvent) => void;
 
@@ -26,21 +57,10 @@ function listenToTouch(
   on(el, 'touchcancel', cancel);
 }
 
-// Project screen coordinates onto the native viewport's scroll axis.
-// The attached edge is always the positive end in viewport coordinates.
-function scrollAxis(content: HTMLElement) {
-  const edge = content.dataset.vaulDrawerDirection;
-  const horizontal = edge === 'left' || edge === 'right';
-  const sign = edge === 'top' || edge === 'left' ? -1 : 1;
-  return {
-    along: (touch: Touch) => sign * (horizontal ? touch.clientX : touch.clientY),
-    size: () => (horizontal ? content.offsetWidth : content.offsetHeight),
-    position: () => {
-      const box = content.getBoundingClientRect();
-      return sign * (horizontal ? (sign > 0 ? box.left : box.right) : sign > 0 ? box.top : box.bottom);
-    },
-    horizontal,
-  };
+/** Where its scroll has the drawer fully open. Its range can go on past that. */
+function openAt(host: HTMLElement) {
+  const range = host.scrollHeight - host.clientHeight;
+  return Math.min(range, parseFloat(snapMarkers(host).pop()?.style.top ?? '') || range);
 }
 
 /** The scroll timeline's computed CSS value can be one frame behind scrollTop. */
@@ -51,7 +71,7 @@ function nativeDragProgress(host: HTMLElement, content: HTMLElement) {
       1 - Number(content.ownerDocument.defaultView!.getComputedStyle(content).getPropertyValue('--drawer-progress'))
     );
   }
-  const full = host.scrollHeight - host.clientHeight;
+  const full = openAt(host);
   const height = scrollAxis(content).size();
   return height ? Math.max(0, Math.min(1, (full - host.scrollTop) / height)) : 0;
 }
@@ -74,17 +94,16 @@ export function skipStopsOnFlick(content: HTMLElement, projection: number) {
   const restore = () => {
     if (!skipping) return;
     view.clearTimeout(timer);
-    for (const marker of markers) marker.style.scrollSnapAlign = 'start';
     skipping = false;
+    // `followFinger` has them off for the same reason, and puts them back.
+    if ('vaulAim' in host.dataset) return;
+    for (const marker of markers) marker.style.scrollSnapAlign = 'start';
   };
   const start = (event: TouchEvent) => {
     restore();
     markers = [];
-    if (event.touches?.length !== 1 || host.scrollTop < host.scrollHeight - host.clientHeight - 1) return;
-    // UI SDK lays out a closed marker, the snap points in order, and a non-snapping spacer.
-    markers = Array.from(host.children)
-      .filter((el): el is HTMLElement => el instanceof HTMLElement && el.style.scrollSnapAlign === 'start')
-      .slice(1, -1);
+    if (event.touches?.length !== 1 || host.scrollTop < openAt(host) - 1) return;
+    markers = snapMarkers(host).slice(0, -1);
     if (!markers.length) return;
     // Halfway between the first stop and the screen edge, as in the pointer driver.
     closeBelow = (parseFloat(markers[0]!.style.top) + TOOLBAR_BLEED) / 2;
@@ -92,7 +111,7 @@ export function skipStopsOnFlick(content: HTMLElement, projection: number) {
     tracker.add(event.timeStamp, event.touches[0].clientY);
   };
   const move = (event: TouchEvent) => {
-    if (!markers.length || event.touches.length !== 1) return;
+    if (!markers.length || event.touches.length !== 1 || 'vaulAim' in host.dataset) return;
     tracker.add(event.timeStamp, event.touches[0].clientY);
     const speed = tracker.velocity(event.timeStamp);
     if (speed <= 0 || host.scrollTop - speed * projection > closeBelow) return restore();
@@ -109,7 +128,8 @@ export function skipStopsOnFlick(content: HTMLElement, projection: number) {
     }, 70);
   };
   const end = (event: TouchEvent) => {
-    if (!skipping || tracker.velocity(event.timeStamp) <= 0) return restore();
+    // With snapping off, `followFinger` picks where it goes, and any of the stops may be the one.
+    if (!skipping || host.style.scrollSnapType === 'none' || tracker.velocity(event.timeStamp) <= 0) return restore();
     view.clearTimeout(timer);
     // Fallback for WebKit versions without scrollend if the swipe didn't dismiss.
     timer = view.setTimeout(restore, 1000);
@@ -118,8 +138,10 @@ export function skipStopsOnFlick(content: HTMLElement, projection: number) {
   const { on, abort } = eventGroup(view);
   listenToTouch(host, on, start, move, end, restore);
   on(host, 'scrollend', restore);
+  projections.set(host, projection);
   return () => {
     abort();
+    projections.delete(host);
     restore();
   };
 }
@@ -139,17 +161,73 @@ export function attachNativeScroll(content: HTMLElement, dismissible: boolean) {
   const { on, abort } = eventGroup(view);
   const viewport = { content, host, view, on };
   guardOutsideDrag(viewport);
-  const untrim = endAtOpen(viewport);
+  const restoreGuard = passGuard(viewport);
   // A non-dismissible drawer keeps the browser's elastic overscroll.
-  const unstretch = dismissible && stretchPastOpen(viewport);
-  catchInPlace(viewport);
+  const follows = dismissible && followsFinger(viewport);
+  const untrim = endAtOpen(viewport, follows ? STRETCH_ROOM : 0);
+  catchInPlace(viewport, follows);
+  const unfollow = follows && followFinger(viewport);
+  const unstretch = dismissible && !unfollow && stretchPastOpen(viewport);
+  bounceAtEnd(viewport);
+  const letGo = unclipWhileHeld(viewport);
   const stop = dismissible && closeOutOfSight(viewport);
   return () => {
+    if (unfollow) unfollow();
+    letGo();
     abort();
+    restoreGuard();
     untrim?.();
     if (unstretch) unstretch();
     if (stop) stop();
   };
+}
+
+/**
+ * To keep the page behind a modal drawer from scrolling on iOS, UI SDK listens on the document for
+ * moves it can cancel. Safari then asks the page about each touch before it scrolls anything, and
+ * with the page busy, the drawer stands still and jumps to the finger later. UI SDK never cancels one
+ * inside the drawer's viewport, as that scrolls itself, so the listener is a passive one for those.
+ */
+function passGuard({ content, host, on }: Viewport) {
+  const doc = host.ownerDocument;
+  const own = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
+  if (!isIOS() || own(content, 'setAttribute')) return () => {};
+  const mark = 'data-scroll-guard';
+  let guard: { listener: EventListener; options: AddEventListenerOptions } | null = null;
+  // UI SDK marks the drawer right before it adds the listener, in the same task. It does so again
+  // whenever a drawer with snap points takes over the page.
+  content.setAttribute = function (this: HTMLElement, name: string, value: string) {
+    Element.prototype.setAttribute.call(this, name, value);
+    if (name !== mark || own(doc, 'addEventListener')) return;
+    const add = doc.addEventListener;
+    const intercept = function (
+      this: Document,
+      type: string,
+      listener: EventListener,
+      options?: AddEventListenerOptions | boolean,
+    ) {
+      if (type !== 'touchmove' || typeof options !== 'object' || options.passive !== false)
+        return add.call(this, type, listener, options);
+      unpatch();
+      guard = { listener, options };
+      add.call(this, type, listener, { ...options, passive: true });
+    } as Document['addEventListener'];
+    const unpatch = () => {
+      if (doc.addEventListener === intercept) delete (doc as Partial<Document>).addEventListener;
+    };
+    doc.addEventListener = intercept;
+    queueMicrotask(unpatch);
+  };
+  // For a touch that starts outside the drawer, like in a popup above it, it can cancel again.
+  on(doc, 'touchstart', (event) => {
+    if (!guard || !content.hasAttribute(mark)) return;
+    doc.removeEventListener('touchmove', guard.listener);
+    doc.addEventListener('touchmove', guard.listener, {
+      ...guard.options,
+      passive: event.composedPath().includes(host),
+    });
+  });
+  return () => void delete (content as Partial<HTMLElement>).setAttribute;
 }
 
 /**
@@ -177,7 +255,9 @@ function closeOutOfSight({ content, host, view, on }: Viewport) {
 
   const check = () => {
     if (returning && host.scrollTop < returning) host.scrollTop = returning;
-    if (!swiped || touching || restore || host.scrollTop > TOOLBAR_BLEED) return;
+    if (!swiped || touching || restore || host.scrollTop + Math.max(0, leads.get(host) ?? 0) > TOOLBAR_BLEED) return;
+    // On its way out already. See `followFinger`.
+    if ('vaulSettling' in host.dataset) return;
     // At its lowest snap point rather than out of sight, if it can't be dismissed.
     const edge = content.dataset.vaulDrawerDirection;
     let boundary = edge === 'top' || edge === 'left' ? 0 : axis.horizontal ? view.innerWidth : view.innerHeight;
@@ -218,7 +298,7 @@ function closeOutOfSight({ content, host, view, on }: Viewport) {
   const onMove = (event: TouchEvent) => {
     touching = true;
     swiped = true;
-    if (!stop || !event.touches?.length) return;
+    if (!stop || !event.touches?.length || 'vaulAim' in host.dataset) return;
     const now = axis.along(event.touches[0]);
     const align = now >= last && host.scrollTop <= halfway ? '' : 'start';
     if (stop.style.scrollSnapAlign !== align) stop.style.scrollSnapAlign = align;
@@ -266,12 +346,17 @@ function closeOutOfSight({ content, host, view, on }: Viewport) {
  * Touching a drawer as it opens catches it where UI SDK has it, which isn't quite where it's shown:
  * it's set to rise from the screen's edge rather than from below it (see `mixTranslate`).
  */
-function catchInPlace({ content, host, view, on }: Viewport) {
+function catchInPlace({ content, host, view, on }: Viewport, follows: boolean) {
   const axis = scrollAxis(content);
   const sheet = content.closest<HTMLElement>('[data-vaul-axis]') ?? content;
   let shown: number | null = null;
-  const before = () => {
-    shown = activeTravel(sheet) ? axis.position() : null;
+  const before = (event: TouchEvent) => {
+    shown = null;
+    const slide = activeTravel(sheet);
+    if (!slide || !event.composedPath().includes(host)) return;
+    shown = axis.position();
+    // A field or a scroll area under the finger needs to stay where it was tapped.
+    if (follows && !staysPut(originalTarget(event), content, axis.horizontal)) shown += catchUp(sheet, slide);
   };
   const after = () => {
     if (shown === null) return;
@@ -301,11 +386,40 @@ function catchInPlace({ content, host, view, on }: Viewport) {
     restore = undefined;
   };
   on(view, 'touchstart', before, { capture: true });
-  on(view, 'touchstart', after);
+  // After UI SDK has caught it, before followFinger takes the scroll as the start of the drag.
+  on(host, 'touchstart', after);
   for (const type of ['touchend', 'touchcancel'] as const) {
     on(view, type, release, { capture: true });
     on(view, type, released);
   }
+}
+
+/**
+ * What scrolls inside an open drawer hands a pull at its top on to the drawer. It would at its end
+ * too, where the drawer has nowhere to go, and nothing at all would move. It keeps those, and bounces
+ * like any page does. See `data-vaul-at-end` in the styles.
+ */
+function bounceAtEnd({ content, host, on }: Viewport) {
+  const mark = (el: HTMLElement) => {
+    const end = el.scrollHeight - el.clientHeight;
+    // Below its highest stop, the drawer still goes up from there.
+    const open = parseFloat(snapMarkers(host).pop()?.style.top ?? '');
+    const atEnd = end > 1 && el.scrollTop >= end - 1 && host.scrollTop >= open - 1;
+    if (atEnd !== el.hasAttribute('data-vaul-at-end')) el.toggleAttribute('data-vaul-at-end', atEnd);
+  };
+  on(
+    host,
+    'scroll',
+    (event) => {
+      const el = originalTarget(event);
+      if (el !== host && el instanceof HTMLElement && containsDeep(content, el)) mark(el);
+    },
+    { capture: true },
+  );
+  // The drawer may have moved since, or the content may have grown.
+  on(host, 'touchstart', () => host.querySelectorAll<HTMLElement>('[data-vaul-at-end]').forEach(mark), {
+    capture: true,
+  });
 }
 
 const trimmed = new WeakSet<HTMLElement>();
@@ -314,10 +428,21 @@ const trimmed = new WeakSet<HTMLElement>();
  * UI SDK's native driver lets a drawer scroll 24px past its open position, then snaps it back. That
  * range ends at the open position here instead, so what lies past it is one motion from the finger
  * to rest, with nothing in between to hand over: Vaul's stretch (`stretchPastOpen`), or for
- * non-dismissible drawers the browser's elastic overscroll.
+ * non-dismissible drawers the browser's elastic overscroll. One that follows the finger gets `room`
+ * to stretch in by scrolling (`followFinger`).
  */
-function endAtOpen({ content, host, view }: Viewport) {
+function endAtOpen({ content, host, view }: Viewport, room: number) {
   if (typeof MutationObserver === 'undefined') return;
+
+  const reach = shadowReach(view.getComputedStyle(content).boxShadow);
+  /** The page beside a drawer that's narrower than the screen stays usable as well. */
+  const clipSides = () => {
+    const left = content.offsetLeft;
+    const right = host.clientWidth - left - content.offsetWidth;
+    host.style.setProperty('--vaul-clip-left', `${Math.max(0, left - reach)}px`);
+    host.style.setProperty('--vaul-clip-right', `${Math.max(0, right - reach)}px`);
+  };
+  const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(clipSides);
 
   // UI SDK marks the end of the scroll range with an element that doesn't snap.
   const trim = () => {
@@ -327,63 +452,93 @@ function endAtOpen({ content, host, view }: Viewport) {
       // interactive viewport without measuring or writing styles during a drag.
       const last = child.previousElementSibling;
       if (
-        content.dataset.vaulSnapPoints === 'true' &&
+        (content.dataset.vaulSnapPoints === 'true' || 'interactive' in content.dataset) &&
         last instanceof HTMLElement &&
         view.CSS.supports('-webkit-touch-callout: none')
       ) {
         // The SDK starts a non-dismissible sheet at its first stop, not offscreen.
-        // Leave room for the handle's touch target above the top edge.
+        // Leave room for the handle's touch target above the top edge, and for the shadow.
         const gap = content.style.getPropertyValue('--vaul-gap') || '0px';
-        host.style.setProperty('--vaul-scroll-start', `calc(${content.style.top} - ${gap} - 10px)`);
+        host.style.setProperty('--vaul-scroll-start', `calc(${content.style.top} - ${gap} - ${reach}px)`);
         host.style.setProperty('--vaul-scroll-range', last.style.top);
-        host.dataset.vaulClip = '';
+        // With a single place to rest, there's no scroll to follow.
+        host.dataset.vaulClip = content.dataset.vaulSnapPoints === 'true' ? '' : 'still';
+        sizes?.observe(host);
+        sizes?.observe(content);
       }
       // Reattaching to the same viewport (e.g. Strict Mode) must not subtract twice.
       if (!trimmed.has(child)) {
         trimmed.add(child);
-        child.style.top = `${parseFloat(child.style.top) - OVERSCROLL_ROOM}px`;
+        child.style.top = `${parseFloat(child.style.top) - OVERSCROLL_ROOM + room}px`;
+        if (room) refitRanges(host);
       }
     }
   };
   // The fill below the drawer can't reach further without extending the range again, so it's
-  // continued by shadows, which don't. They take the drawer's background color.
+  // continued by shadows, which don't. They take the drawer's background color. Only the browser's
+  // own stretch gets to them, which non-dismissible drawers keep.
   const fill = () =>
     content.style.setProperty('--vaul-overscroll-fill', view.getComputedStyle(content).backgroundColor);
   trim();
-  fill();
+  if (content.hasAttribute('data-vaul-non-dismissible')) fill();
   const observer = new MutationObserver(trim);
   observer.observe(host, { childList: true });
   return () => {
     observer.disconnect();
+    sizes?.disconnect();
     delete host.dataset.vaulClip;
-    host.style.removeProperty('--vaul-scroll-start');
-    host.style.removeProperty('--vaul-scroll-range');
+    for (const name of ['scroll-start', 'scroll-range', 'clip-left', 'clip-right'])
+      host.style.removeProperty(`--vaul-${name}`);
     content.style.removeProperty('--vaul-overscroll-fill');
   };
 }
 
-/** Vaul's friction: how far the drawer moves for a finger `pull` px past its open position. */
-const dampen = (pull: number) => Math.max(0, 8 * (Math.log(pull + 1) - 2));
-const undampen = (travel: number) => (travel > 0 ? Math.exp(travel / 8 + 2) - 1 : 0);
+/** How far outside a drawer its shadow can be seen, in px. At least the 10 the handle needs. */
+function shadowReach(shadow: string) {
+  const reaches = shadow
+    .replace(/\([^)]*\)/g, '')
+    .split(',')
+    .filter((layer) => !layer.includes('inset'))
+    .map((layer) => {
+      const [x = 0, y = 0, blur = 0, spread = 0] = (layer.match(/-?[\d.]+(?=px)/g) ?? []).map(Number);
+      return Math.max(Math.abs(x), Math.abs(y)) + blur + spread;
+    });
+  // Taps don't get past it to the page, so the faintest part of a huge one isn't worth it.
+  return Math.min(48, Math.max(10, ...reaches));
+}
 
 /**
- * Whether a touch starting here leaves the drawer where it is: in something inside it that scrolls
- * on its own, or where `touch-action` keeps the browser from panning it, like a text field.
+ * Marks the viewport from when it's touched until it has come to rest, as `free` once the finger is
+ * gone. See `vaul-hit-area`.
  */
-function staysPut(target: EventTarget | null, content: HTMLElement, horizontal: boolean) {
-  const view = content.ownerDocument.defaultView!;
-  const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll';
-  const pans = (action: string) =>
-    action === 'auto' ||
-    action === 'manipulation' ||
-    (horizontal ? /pan-(x|left|right)/ : /pan-(y|up|down)/).test(action);
-  for (let el = target instanceof Element ? target : null; el && el !== content; el = el.parentElement) {
-    const style = view.getComputedStyle(el);
-    if (scrolls(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return true;
-    if (scrolls(style.overflowX) && el.scrollWidth > el.clientWidth + 1) return true;
-    if (!pans(style.touchAction)) return true;
-  }
-  return false;
+function unclipWhileHeld({ host, view, on }: Viewport) {
+  let frame = 0;
+  const letGo = () => {
+    view.cancelAnimationFrame(frame);
+    delete host.dataset.vaulHeld;
+  };
+  const rest = (event: TouchEvent) => {
+    if (event.touches?.length || !('vaulHeld' in host.dataset)) return;
+    host.dataset.vaulHeld = 'free';
+    let still = 0;
+    let last = host.scrollTop;
+    const check = () => {
+      still = host.scrollTop === last ? still + 1 : 0;
+      last = host.scrollTop;
+      if (still === 4) letGo();
+      else frame = view.requestAnimationFrame(check);
+    };
+    view.cancelAnimationFrame(frame);
+    frame = view.requestAnimationFrame(check);
+  };
+  on(host, 'touchstart', () => {
+    if (!('vaulClip' in host.dataset)) return;
+    view.cancelAnimationFrame(frame);
+    host.dataset.vaulHeld = '';
+  });
+  on(view, 'touchend', rest);
+  on(view, 'touchcancel', rest);
+  return letGo;
 }
 
 /**
@@ -395,7 +550,13 @@ function staysPut(target: EventTarget | null, content: HTMLElement, horizontal: 
 function stretchPastOpen({ content, host, view, on }: Viewport) {
   const axis = scrollAxis(content);
   let finger: number | null = null;
+  /** Where the touch started, until it's gone far enough to tell which way it goes. */
+  let origin: { x: number; y: number } | null = null;
+  let scrolled = 0;
   let pull = 0;
+  /** The furthest it's been pulled, and how much of that the browser didn't take for a scroll. */
+  let peak = 0;
+  let slop = 0;
   let back: Animation | null = null;
   // In the viewport's own coordinates the drawer always opens upward, whichever its edge.
   const at = (travel: number) => (travel ? `translateY(${-travel}px)` : '');
@@ -403,31 +564,60 @@ function stretchPastOpen({ content, host, view, on }: Viewport) {
     host.style.transform = at(travel);
   };
   const atOpen = () => host.scrollTop >= host.scrollHeight - host.clientHeight - 1;
+  const restoreLayer = snapshotStyles(host, ['will-change']);
 
   const onStart = (event: TouchEvent) => {
     if (event.touches?.length !== 1 || staysPut(event.target, content, axis.horizontal)) {
       release();
       return;
     }
+    // Moving it for the first time otherwise gives it a layer mid-pull, which drops a frame.
+    host.style.willChange = 'transform';
     // Caught as it springs back: held where it is.
     const travel = back ? -new DOMMatrix(view.getComputedStyle(host).transform).m42 : 0;
     back?.cancel();
     back = null;
     set(travel);
-    pull = undampen(travel);
-    finger = axis.along(event.touches[0]);
+    pull = peak = undampen(travel);
+    slop = atOpen() ? TOUCH_SLOP : 0;
+    const touch = event.touches[0];
+    finger = axis.along(touch);
+    origin = travel ? null : { x: touch.clientX, y: touch.clientY };
+    scrolled = host.scrollTop;
   };
   const onMove = (event: TouchEvent) => {
     if (finger === null || event.touches?.length !== 1) return;
-    const now = axis.along(event.touches[0]);
+    const touch = event.touches[0];
+    const now = axis.along(touch);
+    if (origin) {
+      const x = Math.abs(touch.clientX - origin.x);
+      const y = Math.abs(touch.clientY - origin.y);
+      const across = axis.horizontal ? y > x : x > y;
+      // Scrolling a side drawer's content isn't pulling it, however much the finger drifts.
+      if (Math.max(x, y) >= TOUCH_SLOP) origin = null;
+      if (across) {
+        if (origin) finger = now;
+        else release();
+        return;
+      }
+    }
     const delta = now - finger;
     finger = now;
-    if (delta < 0 && (pull > 0 || atOpen())) pull -= delta;
-    else if (delta > 0 && pull > 0) pull = Math.max(0, pull - delta);
-    else return;
+    const moved = Math.max(0, host.scrollTop - scrolled);
+    scrolled = host.scrollTop;
+    // The move that reaches the open position still scrolled for part of the way.
+    if (delta < 0 && (pull > 0 || atOpen())) {
+      pull += Math.max(0, -delta - (pull > 0 ? 0 : moved));
+      peak = Math.max(peak, pull);
+    } else if (delta > 0 && pull > 0) {
+      // Back where the browser first noticed the finger, it scrolls again. The stretch is over by
+      // then, or the drawer would come down twice as fast for the last of it.
+      pull = Math.max(0, pull - delta * Math.min(2, peak / Math.max(1, peak - slop)));
+    } else return;
     set(dampen(pull));
   };
   const release = () => {
+    origin = null;
     if (finger === null) return;
     finger = null;
     const travel = dampen(pull);
@@ -435,8 +625,8 @@ function stretchPastOpen({ content, host, view, on }: Viewport) {
     set(0);
     if (!travel || view.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     back = host.animate([{ transform: at(travel) }, { transform: 'translateY(0px)' }], {
-      duration: 500,
-      easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
+      duration: SETTLE_DURATION,
+      easing: EASE,
     });
     const done = back;
     back.onfinish = () => {
@@ -448,6 +638,7 @@ function stretchPastOpen({ content, host, view, on }: Viewport) {
   return () => {
     back?.cancel();
     set(0);
+    restoreLayer();
   };
 }
 

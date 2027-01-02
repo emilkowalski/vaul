@@ -33,6 +33,75 @@ function captureExit(content: Locator) {
   });
 }
 
+for (const query of ['', '?native']) {
+  test(`on iOS it leaves past the toolbar, which the page shows through ${query}`, async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+    await page.goto('/with-scaled-background' + query);
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    const past = await content.evaluateHandle((node) => {
+      const samples: number[] = [];
+      const observer = new MutationObserver(() => {
+        if (!node.hasAttribute('data-closed')) return;
+        observer.disconnect();
+        requestAnimationFrame(() => {
+          const slide = node.getAnimations().find((a) => (a.effect as KeyframeEffect).getKeyframes()[0]?.translate)!;
+          slide.currentTime = Number(slide.effect!.getComputedTiming().endTime) - 1;
+          samples.push(node.getBoundingClientRect().top - innerHeight);
+        });
+      });
+      observer.observe(node, { attributes: true, attributeFilter: ['data-closed'] });
+      return samples;
+    });
+    await page.keyboard.press('Escape');
+    await expect(content).toBeHidden();
+    // Safari's floating toolbar and the home indicator take up about 100px.
+    expect((await past.jsonValue())[0]).toBeGreaterThan(110);
+  });
+}
+
+for (const query of ['', '?native']) {
+  test(`on iOS the way out starts after the long frame it closes in ${query}`, async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'iPhone' }));
+    await page.goto('/with-scaled-background' + query);
+    await openDrawer(page);
+    const content = page.getByTestId('content');
+    const trace = await content.evaluateHandle((node) => {
+      const samples: Array<{ time: number; top: number; rate: number }> = [];
+      const rest = node.getBoundingClientRect().top;
+      const observer = new MutationObserver(() => {
+        if (!node.hasAttribute('data-closed')) return;
+        observer.disconnect();
+        // Safari repaints the page here, which a busy script stands in for.
+        requestAnimationFrame((time) => {
+          while (performance.now() - time < 120);
+          const sample = () => {
+            const slide = node.getAnimations().find((a) => (a.effect as KeyframeEffect).getKeyframes()[0]?.translate);
+            if (!slide) return;
+            const top = node.getBoundingClientRect().top - rest;
+            samples.push({ time: Number(slide.currentTime), top, rate: slide.playbackRate });
+            if (samples.length < 4) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+        });
+      });
+      observer.observe(node, { attributes: true, attributeFilter: ['data-closed'] });
+      return samples;
+    });
+    await page.keyboard.press('Escape');
+    await expect(content).toBeHidden();
+    const samples = await trace.jsonValue();
+    // A busy machine may not get to all four.
+    expect(samples.length).toBeGreaterThan(1);
+    const last = samples[samples.length - 1];
+    expect(samples[0].time).toBeLessThan(20);
+    expect(samples[0].top).toBeLessThan(10);
+    // It does leave from there, at its usual speed.
+    expect(last.time).toBeGreaterThan(samples[0].time);
+    expect(last.rate).toBe(1);
+  });
+}
+
 for (const mode of ['Escape', 'native Escape', 'drag', 'floating drawer', 'left drawer']) {
   test(`the exit spring slows down at the visible edge on ${mode}`, async ({ page }) => {
     await page.goto('/with-scaled-background' + (mode === 'native Escape' ? '?native' : ''));
